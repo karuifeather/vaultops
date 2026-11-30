@@ -1,0 +1,19 @@
+# Local Go build and test output
+/vaultops
+/vaultops.test
+/coverage.out
+
+# Python test environment and bytecode
+/.venv/
+__pycache__/
+*.pyc
+
+# Local credentials
+/.aws/
+/.env
+
+# Registry inspection output from the M0 verification procedure
+/vaultwarden-index.json
+
+
+/docs/

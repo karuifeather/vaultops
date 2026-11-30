@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VaultOps local deployment configuration (M0 draft subset)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "metadata", "deployment"],
+  "properties": {
+    "apiVersion": {"const": "vaultops.io/v1alpha1"},
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {"name": {"type": "string", "minLength": 1}}
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime", "location"],
+      "properties": {"runtime": {"const": "compose"}, "location": {"const": "local"}}
+    },
+    "networking": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"enabled": {"const": false, "default": false}}
+        }
+      }
+    }
+  }
+}

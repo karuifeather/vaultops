@@ -1,0 +1,49 @@
+"""Check the draft contract without adding a config parser to the M0 CLI."""
+import json
+import unittest
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+SCHEMA = Path(__file__).resolve().parents[1] / "schemas/v1alpha1.json"
+
+
+class DraftConfiguration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        schema = json.loads(SCHEMA.read_text())
+        if schema["$schema"] != Draft202012Validator.META_SCHEMA["$id"]:
+            raise ValueError("the M0 contract requires JSON Schema draft 2020-12")
+        Draft202012Validator.check_schema(schema)
+        cls.validator = Draft202012Validator(schema)
+
+    def test_remote_default(self):
+        networking = self.validator.schema["properties"]["networking"]
+        enabled = networking["properties"]["remote"]["properties"]["enabled"]
+        self.assertIs(enabled["default"], False)
+
+    def test_local_intent(self):
+        base = {
+            "apiVersion": "vaultops.io/v1alpha1",
+            "metadata": {"name": "fixture"},
+            "deployment": {"location": "local", "runtime": "compose"},
+        }
+        for item in ({}, {"networking": {}}, {"networking": {"remote": {"enabled": False}}}):
+            with self.subTest(override=item):
+                self.validator.validate(base | item)
+        for item in (
+            {"apiVersion": "unsupported"},
+            {"metadata": {}},
+            {"metadata": {"name": ""}},
+            {"metadata": {"name": "fixture", "password": "fixture"}},
+            {"deployment": {"location": "local", "runtime": "kubernetes"}},
+            {"networking": {"remote": {"enabled": True}}},
+            {"networking": {"remote": {"enabled": 0}}},
+            {"networking": {"remote": {"enabled": "false"}}},
+            {"unknown": "fixture"},
+        ):
+            with self.subTest(override=item):
+                self.assertFalse(self.validator.is_valid(base | item))
+        for field in base:
+            with self.subTest(missing=field):
+                self.assertFalse(self.validator.is_valid({k: v for k, v in base.items() if k != field}))

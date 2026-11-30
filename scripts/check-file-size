@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Check working copies of all tracked files from the repository root."""
+import json
+import os
+import stat
+import subprocess
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+
+def read_policy(tracked, today):
+    policy = json.loads(Path("scripts/file-size-policy.json").read_text())
+    if set(policy) != {"exceptions", "exclusions"}:
+        raise ValueError("expected exceptions and exclusions")
+    limits = {}
+    for group, records in policy.items():
+        if not isinstance(records, dict):
+            raise ValueError(f"{group} must be keyed by exact tracked path")
+        for path, record in records.items():
+            if path not in tracked or path in limits:
+                raise ValueError(f"{path!r}: missing tracked file or conflicting rule")
+            for key in ("owner", "justification", "review"):
+                if not isinstance(record.get(key), str) or not record[key].strip():
+                    raise ValueError(f"{path!r}: missing {key}")
+            if group == "exclusions":
+                if record.get("category") not in ("generated", "vendor", "binary", "external-fixture"):
+                    raise ValueError(f"{path!r}: invalid exclusion category")
+                limits[path] = None
+                continue
+            limit = record["maximum"]
+            if type(limit) is not int or not 301 <= limit <= 999:
+                raise ValueError(f"{path!r}: exception maximum must be 301–999")
+            if date.fromisoformat(record["expires"]) <= today:
+                raise ValueError(f"{path!r}: exception expired; split the file or renew approval")
+            limits[path] = limit
+    return limits
+
+
+def line_count(path):
+    count = 0
+    last = ""
+    # Universal newlines also count CR-only sources. Latin-1 maps every byte.
+    with open(path, encoding="latin-1", newline=None) as source:
+        while chunk := source.read(65536):
+            count += chunk.count("\n")
+            last = chunk[-1:]
+    return count + int(last not in ("", "\n"))
+
+
+def check():
+    records = subprocess.check_output(["git", "ls-files", "--stage", "-z"], timeout=30)
+    tracked = set()
+    for entry in records.split(b"\0"):
+        if not entry:
+            continue
+        header, raw_path = entry.split(b"\t", 1)
+        mode, _, stage = header.split()
+        path = os.fsdecode(raw_path)
+        if mode not in (b"100644", b"100755") or stage != b"0":
+            raise ValueError(f"{path!r}: review unsupported index mode or resolve merge")
+        tracked.add(path)
+    if "scripts/file-size-policy.json" not in tracked:
+        raise ValueError("run from repository root with tracked size policy")
+    # Reject redirected paths before reading any content, including the policy.
+    for path in tracked:
+        candidate = Path(path)
+        if candidate.resolve() != Path.cwd() / path or not stat.S_ISREG(candidate.lstat().st_mode):
+            raise ValueError(f"{path!r}: expected regular file at tracked path")
+    limits = read_policy(tracked, datetime.now(timezone.utc).date())
+    failed = False
+    for path in sorted(tracked):
+        limit = limits.get(path, 300)
+        if limit is None:
+            continue
+        lines = line_count(path)
+        if lines > limit:
+            print(f"{path!r}: {lines} lines, limit {limit}; split by responsibility", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(check())
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"size check failed: {error}")
