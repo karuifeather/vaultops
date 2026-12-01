@@ -25,17 +25,23 @@ func Restore(ctx context.Context, p Policy, directory string, exec Executor) err
 		return err
 	}
 	if exists {
-		return Verify(ctx, p, directory, exec)
+		if err := Verify(ctx, p, directory, exec); err != nil {
+			return err
+		}
+	} else {
+		if _, err := exec(ctx, rules, "nft", "-c", "-f", "-"); err != nil {
+			return errors.New("nft boot policy validation failed")
+		}
+		if _, err := exec(ctx, rules, "nft", "-f", "-"); err != nil {
+			return errors.New("nft boot policy transaction failed or outcome unknown")
+		}
+		observed, err := observe(ctx, p, exec)
+		if err != nil || string(observed) != string(state.Snapshot) {
+			return errors.New("restored policy differs from its recorded rules; proxy startup blocked")
+		}
 	}
-	if _, err := exec(ctx, rules, "nft", "-c", "-f", "-"); err != nil {
-		return errors.New("nft boot policy validation failed")
+	if err := ApplyScopedTable(ctx, p.RemoteRules(false), exec); err != nil {
+		return err
 	}
-	if _, err := exec(ctx, rules, "nft", "-f", "-"); err != nil {
-		return errors.New("nft boot policy transaction failed or outcome unknown")
-	}
-	observed, err := observe(ctx, p, exec)
-	if err != nil || string(observed) != string(state.Snapshot) {
-		return errors.New("restored policy differs from its recorded rules; proxy startup blocked")
-	}
-	return nil
+	return ApplyScopedTable(ctx, p.BackupRules(false), exec)
 }

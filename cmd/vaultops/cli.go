@@ -21,7 +21,11 @@ Setup & Deployment:
 Operations & Diagnostics:
   status           Show current deployment, network, TLS, and backup state
   doctor           Run health and safety checks (exit 1 if degraded; --repair)
+  audit            Show recent audited lifecycle and access control events
   policy-restore   Reapply recorded owned nftables policy after host reboot
+
+Remote Access:
+  access           Manage remote ingress, origin fence, and lockdown
 
 Account Enrollment:
   enroll           Open a timed signup window for one LAN client IPv4

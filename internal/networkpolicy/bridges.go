@@ -26,49 +26,78 @@ type bridge struct {
 	} `json:"IPAM"`
 }
 
-func bridgeNames(p Policy) []string { return []string{p.FrontBridge, p.AppBridge} }
+type bridgeSpec struct {
+	name       string
+	subnet     string
+	gateway    string
+	role       string
+	internal   bool
+	masquerade bool
+}
+
+func bridgeSpecs(p Policy) []bridgeSpec {
+	specs := []bridgeSpec{
+		{name: p.FrontBridge, subnet: p.Front.String(), role: "front", internal: false, masquerade: false},
+		{name: p.AppBridge, subnet: p.App.String(), role: "app", internal: true, masquerade: false},
+	}
+	if p.Spec.HasRemote {
+		specs = append(specs,
+			bridgeSpec{name: p.RemoteBridge, subnet: p.Remote.String(), gateway: p.RemoteGateway.String(), role: "remote", internal: false, masquerade: true},
+			bridgeSpec{name: p.OriginBridge, subnet: p.Origin.String(), gateway: host(p.Origin, 161).String(), role: "origin", internal: false, masquerade: false},
+		)
+	}
+	if p.Spec.HasBackupEgress {
+		specs = append(specs,
+			bridgeSpec{name: p.BackupBridge, subnet: p.Backup.String(), role: "backup", internal: false, masquerade: true},
+		)
+	}
+	return specs
+}
 
 // EnsureBridges creates only named, labeled networks and verifies the effective
 // Docker network settings before policy installation or service startup.
 func EnsureBridges(ctx context.Context, p Policy, run Command) ([]string, error) {
 	created := []string{}
-	for index, name := range bridgeNames(p) {
-		present, err := networkListed(ctx, name, run)
+	for _, spec := range bridgeSpecs(p) {
+		present, err := networkListed(ctx, spec.name, run)
 		if err != nil {
 			return created, err
 		}
 		if !present {
-			if err := interfaceAvailable(ctx, name, run); err != nil {
+			if err := interfaceAvailable(ctx, spec.name, run); err != nil {
 				return created, err
 			}
-			args := createArgs(p, index)
+			args := createArgs(p, spec)
 			if _, err := run(ctx, args...); err != nil {
-				return created, fmt.Errorf("cannot create owned %s bridge: %w", name, err)
+				return created, fmt.Errorf("cannot create owned %s bridge: %w", spec.name, err)
 			}
-			created = append(created, name)
+			created = append(created, spec.name)
 		}
-		if _, err := inspectBridge(ctx, p, index, run); err != nil {
+		if _, err := inspectBridge(ctx, p, spec, run); err != nil {
 			return created, err
 		}
 	}
 	return created, nil
 }
 
-func createArgs(p Policy, index int) []string {
-	name, subnet, role := p.FrontBridge, p.Front.String(), "front"
-	if index == 1 {
-		name, subnet, role = p.AppBridge, p.App.String(), "app"
+func createArgs(p Policy, spec bridgeSpec) []string {
+	masq := "false"
+	if spec.masquerade {
+		masq = "true"
 	}
-	args := []string{"docker", "network", "create", "--driver", "bridge", "--subnet", subnet,
-		"--ipv6=false", "--label", "vaultops.name=" + p.Spec.Name,
-		"--label", "vaultops.policy=" + p.Table,
-		"--label", "vaultops.role=" + role,
-		"--opt", "com.docker.network.bridge.name=" + name,
-		"--opt", "com.docker.network.bridge.enable_ip_masquerade=false"}
-	if index == 1 {
+	args := []string{"docker", "network", "create", "--driver", "bridge", "--subnet", spec.subnet}
+	if spec.gateway != "" {
+		args = append(args, "--gateway", spec.gateway)
+	}
+	args = append(args, "--ipv6=false", "--label", "vaultops.name="+p.Spec.Name,
+		"--label", "vaultops.policy="+p.Table,
+		"--label", "vaultops.role="+spec.role,
+		"--opt", "com.docker.network.bridge.name="+spec.name,
+		"--opt", "com.docker.network.bridge.enable_ip_masquerade="+masq)
+	if spec.internal {
 		args = append(args, "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
 	}
-	return append(args, name)
+	return append(args, spec.name)
 }
 
 func networkListed(ctx context.Context, name string, run Command) (bool, error) {
@@ -103,39 +132,39 @@ func interfaceAvailable(ctx context.Context, name string, run Command) error {
 	return nil
 }
 
-func inspectBridge(ctx context.Context, p Policy, index int, run Command) (bridge, error) {
-	name, subnet, role, internal := p.FrontBridge, p.Front.String(), "front", false
-	if index == 1 {
-		name, subnet, role, internal = p.AppBridge, p.App.String(), "app", true
-	}
+func inspectBridge(ctx context.Context, p Policy, spec bridgeSpec, run Command) (bridge, error) {
 	var b bridge
-	output, err := run(ctx, "docker", "network", "inspect", name)
+	output, err := run(ctx, "docker", "network", "inspect", spec.name)
 	if err != nil {
-		return b, fmt.Errorf("cannot inspect owned %s bridge", name)
+		return b, fmt.Errorf("cannot inspect owned %s bridge", spec.name)
 	}
 	var found []bridge
 	if err := json.Unmarshal(output, &found); err != nil || len(found) != 1 {
 		return b, errors.New("Docker bridge inventory is invalid")
 	}
 	b = found[0]
-	if b.Name != name || b.Driver != "bridge" || b.Internal != internal || b.EnableIPv6 ||
-		b.Labels["vaultops.name"] != p.Spec.Name || b.Labels["vaultops.policy"] != p.Table ||
-		b.Labels["vaultops.role"] != role ||
-		b.Options["com.docker.network.bridge.name"] != name ||
-		b.Options["com.docker.network.bridge.enable_ip_masquerade"] != "false" ||
-		len(b.IPAM.Config) != 1 || b.IPAM.Config[0].Subnet != subnet {
-		return b, fmt.Errorf("Docker bridge %s differs from the owned plan", name)
+	wantMasq := "false"
+	if spec.masquerade {
+		wantMasq = "true"
 	}
-	if internal && b.Options["com.docker.network.bridge.gateway_mode_ipv4"] != "isolated" {
-		return b, errors.New("app bridge lacks isolated gateway mode")
+	if b.Name != spec.name || b.Driver != "bridge" || b.Internal != spec.internal || b.EnableIPv6 ||
+		b.Labels["vaultops.name"] != p.Spec.Name || b.Labels["vaultops.policy"] != p.Table ||
+		b.Labels["vaultops.role"] != spec.role ||
+		b.Options["com.docker.network.bridge.name"] != spec.name ||
+		b.Options["com.docker.network.bridge.enable_ip_masquerade"] != wantMasq ||
+		len(b.IPAM.Config) != 1 || b.IPAM.Config[0].Subnet != spec.subnet {
+		return b, fmt.Errorf("Docker bridge %s differs from the owned plan", spec.name)
+	}
+	if spec.internal && b.Options["com.docker.network.bridge.gateway_mode_ipv4"] != "isolated" {
+		return b, fmt.Errorf("internal bridge %s lacks isolated gateway mode", spec.name)
 	}
 	return b, nil
 }
 
 // VerifyBridges refuses missing or drifted owned network settings.
 func VerifyBridges(ctx context.Context, p Policy, run Command) error {
-	for index := range bridgeNames(p) {
-		if _, err := inspectBridge(ctx, p, index, run); err != nil {
+	for _, spec := range bridgeSpecs(p) {
+		if _, err := inspectBridge(ctx, p, spec, run); err != nil {
 			return err
 		}
 	}
@@ -145,16 +174,16 @@ func VerifyBridges(ctx context.Context, p Policy, run Command) error {
 // BridgesEmpty proves that no container remains attached before a policy is
 // removed. Stopped containers still count because they can be restarted later.
 func BridgesEmpty(ctx context.Context, p Policy, run Command) error {
-	for index := range bridgeNames(p) {
-		if err := bridgeEmpty(ctx, p, index, run); err != nil {
+	for _, spec := range bridgeSpecs(p) {
+		if err := bridgeEmpty(ctx, p, spec, run); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func bridgeEmpty(ctx context.Context, p Policy, index int, run Command) error {
-	b, err := inspectBridge(ctx, p, index, run)
+func bridgeEmpty(ctx context.Context, p Policy, spec bridgeSpec, run Command) error {
+	b, err := inspectBridge(ctx, p, spec, run)
 	if err != nil {
 		return err
 	}
@@ -174,18 +203,19 @@ func bridgeEmpty(ctx context.Context, p Policy, index int, run Command) error {
 // RemoveEmptyBridges removes only networks created by the current operation,
 // after exact ownership checks and proof that no containers remain attached.
 func RemoveEmptyBridges(ctx context.Context, p Policy, created []string, run Command) error {
+	specs := bridgeSpecs(p)
 	for i := len(created) - 1; i >= 0; i-- {
 		name := created[i]
-		index := -1
-		for j, candidate := range bridgeNames(p) {
-			if name == candidate {
-				index = j
+		var matched *bridgeSpec
+		for j := range specs {
+			if name == specs[j].name {
+				matched = &specs[j]
 			}
 		}
-		if index < 0 {
+		if matched == nil {
 			return errors.New("rollback target is not an owned bridge")
 		}
-		if err := bridgeEmpty(ctx, p, index, run); err != nil {
+		if err := bridgeEmpty(ctx, p, *matched, run); err != nil {
 			return err
 		}
 		if _, err := run(ctx, "docker", "network", "rm", name); err != nil {

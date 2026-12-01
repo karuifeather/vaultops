@@ -137,4 +137,19 @@ func TestAcquireLockContentionAndSafety(t *testing.T) {
 	if err := PrepareRoot(fileRoot); err == nil {
 		t.Fatal("PrepareRoot accepted regular file root")
 	}
+
+	pgBad := validRecord()
+	pgBad.DatabaseEngine = "postgres"
+	if err := pgBad.Validate(); err == nil {
+		t.Fatal("accepted postgres without PostgresDigest")
+	}
+	pgBad.DatabaseEngine = "mysql"
+	if err := pgBad.Validate(); err == nil {
+		t.Fatal("accepted invalid DatabaseEngine")
+	}
+	remBad := validRecord()
+	remBad.Policy.HasRemote = true
+	if err := remBad.Validate(); err == nil {
+		t.Fatal("accepted HasRemote without CloudflaredDigest")
+	}
 }

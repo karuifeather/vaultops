@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -75,7 +74,10 @@ func Install(ctx context.Context, p Policy, directory string, exec Executor) err
 	if err := replaceRecord(path, pending); err != nil {
 		return errors.New("policy installed but state persistence failed; pending state retained")
 	}
-	return nil
+	if err := ApplyScopedTable(ctx, p.RemoteRules(false), exec); err != nil {
+		return err
+	}
+	return ApplyScopedTable(ctx, p.BackupRules(false), exec)
 }
 
 // Verify reports unsafe if the owned table, rule expressions or state differs.
@@ -115,6 +117,14 @@ func Rollback(ctx context.Context, p Policy, directory string, exec Executor, em
 	transaction := []byte("delete table inet " + p.Table + "\n")
 	if _, err := exec(ctx, transaction, "nft", "-f", "-"); err != nil {
 		return errors.New("owned policy removal failed or outcome unknown")
+	}
+	for _, extra := range []string{p.RemoteTable, p.BackupTable} {
+		if extra == "" {
+			continue
+		}
+		if ok, _ := tableExists(ctx, extra, exec); ok {
+			_, _ = exec(ctx, []byte("delete table inet "+extra+"\n"), "nft", "-f", "-")
+		}
 	}
 	return os.Remove(statePath(directory, p))
 }
@@ -214,84 +224,4 @@ func observe(ctx context.Context, p Policy, exec Executor) (json.RawMessage, err
 		return nil, errors.New("owned nftables policy has missing or extra objects")
 	}
 	return json.Marshal(document)
-}
-
-func createRecord(path string, value record) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(path))
-}
-
-func replaceRecord(path string, value record) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".policy-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(path))
-}
-
-func readRecord(path string) (record, error) {
-	var value record
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return value, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 1<<20 {
-		return value, errors.New("policy state file is unsafe")
-	}
-	decoder := json.NewDecoder(file)
-	if err := decoder.Decode(&value); err != nil {
-		return value, errors.New("policy state file is invalid")
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return value, errors.New("policy state file contains trailing data")
-	}
-	return value, nil
-}
-
-func syncDirectory(path string) error {
-	directory, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
 }

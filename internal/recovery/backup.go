@@ -2,19 +2,16 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/deployment"
+	"vaultops.local/foundation/internal/networkpolicy"
 )
 
 type Service interface {
@@ -47,23 +44,17 @@ func (c ComposeService) Start(ctx context.Context, root, name string) error {
 type BackupOptions struct {
 	Root, ConfigPath, Repository, PasswordFile, KitParent string
 	PauseLimit                                            time.Duration
+	RemoteTimeout                                         time.Duration
 	Service                                               Service
 	Restic                                                Restic
+	RemoteRestic                                          RemoteRestic
+	Remote                                                *RemoteTarget
+	NFT                                                   networkpolicy.Executor
 	CheckDatabase                                         DatabaseChecker
+	DumpDatabase                                          DumpFunc
 }
 
-type BackupResult struct{ SnapshotID, KitPath string }
-
-type kit struct {
-	Version        int       `json:"version"`
-	Name           string    `json:"name"`
-	Image          string    `json:"image"`
-	ResticDigest   string    `json:"resticDigest"`
-	SnapshotID     string    `json:"snapshotID"`
-	Repository     string    `json:"repository"`
-	ManifestSHA256 string    `json:"manifestSHA256"`
-	CreatedAt      time.Time `json:"createdAt"`
-}
+type BackupResult struct{ SnapshotID, KitPath, RemoteStatus string }
 
 func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err error) {
 	record, err := deployment.Read(opts.Root)
@@ -92,6 +83,17 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 	if err != nil || c.Metadata.Name != record.Name || digest != record.ConfigDigest {
 		return result, errors.New("configuration differs from the applied deployment")
 	}
+	engine := c.DatabaseEngine()
+	if opts.Remote == nil && c.Backup != nil && c.Backup.Remote != nil {
+		r := c.Backup.Remote
+		opts.Remote = &RemoteTarget{
+			Provider: r.Provider, Endpoint: r.Endpoint, Bucket: r.Bucket,
+			Prefix: r.Prefix, CredentialsFile: r.CredentialsFile, PasswordFile: r.PasswordFile,
+		}
+		if err := validateBackupPaths(opts); err != nil {
+			return result, err
+		}
+	}
 	service := opts.Service
 	if service == nil {
 		service = ComposeService{}
@@ -106,30 +108,19 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 	}
 	defer os.RemoveAll(stage)
 	payload := filepath.Join(stage, "payload")
-	if err := os.Mkdir(payload, 0700); err != nil {
+	if err := prepareCaptureDirs(payload, engine); err != nil {
 		return result, err
 	}
-	if err := os.Mkdir(filepath.Join(payload, "data"), 0700); err != nil {
-		return result, err
-	}
-	if err := os.Mkdir(filepath.Join(payload, "caddy-data"), 0700); err != nil {
-		return result, err
-	}
-	if err := capture(ctx, opts, service, record.Name, payload); err != nil {
+	if err := capture(ctx, opts, service, record.Name, engine, payload); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	checker := opts.CheckDatabase
-	if checker == nil {
-		checker = CheckSQLite
-	}
-	if err := checker(ctx, filepath.Join(payload, "data", "db.sqlite3")); err != nil {
+	if err := verifyCapturedDB(ctx, opts, engine, record.PostgresDigest, payload); err != nil {
 		return result, err
 	}
-	image := record.ImageDigest
-	m, err := makeManifest(ctx, payload, record.Name, image)
+	m, err := makeManifestWithEngine(ctx, payload, record.Name, record.ImageDigest, engine)
 	if err != nil {
 		return result, err
 	}
@@ -147,12 +138,22 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 	if err := restic.Check(ctx, opts.Repository, opts.PasswordFile); err != nil {
 		return result, err
 	}
-	kitPath, err := createKit(ctx, opts, m, id, record.ResticDigest)
+	var remoteRepo string
+	if opts.Remote != nil {
+		remoteRepo, err = RemoteRepoURL(*opts.Remote)
+		if err != nil {
+			return result, err
+		}
+	}
+	kitPath, err := createKit(ctx, opts, m, id, record.ResticDigest, engine, record.PostgresDigest, remoteRepo)
 	if err != nil {
 		return result, err
 	}
-	result = BackupResult{SnapshotID: id, KitPath: kitPath}
+	result = BackupResult{SnapshotID: id, KitPath: kitPath, RemoteStatus: "none"}
 	evidence := backupEvidence{SnapshotID: id, KitPath: kitPath, CheckedAt: time.Now().UTC(), Retention: "pending"}
+	if opts.Remote != nil {
+		evidence.Remote = "pending"
+	}
 	if err := recordBackup(opts.Root, evidence); err != nil {
 		return result, err
 	}
@@ -162,13 +163,52 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 		return result, errors.New("backup verified but retention failed")
 	}
 	evidence.Retention = "succeeded"
+	if opts.Remote != nil {
+		if err := syncRemoteBackup(ctx, opts, record, remoteRepo, id, tag); err != nil {
+			evidence.Remote = "failed"
+			result.RemoteStatus = "failed"
+			_ = recordBackup(opts.Root, evidence)
+			return result, fmt.Errorf("local snapshot verified, offsite backup failed: %w", err)
+		}
+		evidence.Remote = "succeeded"
+		result.RemoteStatus = "succeeded"
+	}
 	if err := recordBackup(opts.Root, evidence); err != nil {
 		return result, err
 	}
 	return result, nil
 }
 
-func capture(ctx context.Context, opts BackupOptions, service Service, name, payload string) (err error) {
+func prepareCaptureDirs(payload, engine string) error {
+	dirs := []string{payload, filepath.Join(payload, "data"), filepath.Join(payload, "caddy-data")}
+	if engine == "postgres" {
+		dirs = append(dirs, filepath.Join(payload, "db"), filepath.Join(payload, "secrets"))
+	}
+	for _, dir := range dirs {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyCapturedDB(ctx context.Context, opts BackupOptions, engine, pgDigest, payload string) error {
+	checker := opts.CheckDatabase
+	if checker == nil {
+		if engine == "postgres" {
+			checker = CheckPostgresDump(pgDigest)
+		} else {
+			checker = CheckSQLite
+		}
+	}
+	target := filepath.Join(payload, "data", "db.sqlite3")
+	if engine == "postgres" {
+		target = filepath.Join(payload, "db", "vaultwarden.dump")
+	}
+	return checker(ctx, target)
+}
+
+func capture(ctx context.Context, opts BackupOptions, service Service, name, engine, payload string) (err error) {
 	pauseCtx, cancel := context.WithTimeout(ctx, opts.PauseLimit)
 	defer cancel()
 	defer func() {
@@ -180,6 +220,18 @@ func capture(ctx context.Context, opts BackupOptions, service Service, name, pay
 	}()
 	if err := service.Stop(pauseCtx, opts.Root, name); err != nil {
 		return errors.New("could not pause vault writes")
+	}
+	if engine == "postgres" {
+		dumper := opts.DumpDatabase
+		if dumper == nil {
+			dumper = DumpComposePostgres
+		}
+		if err := dumper(pauseCtx, opts.Root, name, filepath.Join(payload, "db", "vaultwarden.dump")); err != nil {
+			return err
+		}
+		if err := copyFile(pauseCtx, filepath.Join(opts.Root, "secrets", "db-password"), filepath.Join(payload, "secrets", "db-password")); err != nil {
+			return err
+		}
 	}
 	if err := copyTree(pauseCtx, filepath.Join(opts.Root, "data"), filepath.Join(payload, "data")); err != nil {
 		return err
@@ -193,70 +245,35 @@ func capture(ctx context.Context, opts BackupOptions, service Service, name, pay
 	return copyFile(pauseCtx, filepath.Join(opts.Root, "Caddyfile"), filepath.Join(payload, "Caddyfile"))
 }
 
-func validateBackupPaths(opts BackupOptions) error {
-	if !filepath.IsAbs(opts.Repository) || !filepath.IsAbs(opts.KitParent) || !filepath.IsAbs(opts.PasswordFile) ||
-		filepath.Clean(opts.Repository) != opts.Repository || filepath.Clean(opts.KitParent) != opts.KitParent ||
-		filepath.Clean(opts.PasswordFile) != opts.PasswordFile {
-		return errors.New("repository, password file and kit parent must be canonical absolute paths")
+func syncRemoteBackup(ctx context.Context, opts BackupOptions, record deployment.Record, remoteRepo, id, tag string) error {
+	if opts.RemoteTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.RemoteTimeout)
+		defer cancel()
 	}
-	for _, path := range []string{opts.Repository, opts.KitParent} {
-		if inside(opts.Root, path) {
-			return errors.New("repository and recovery kit must be outside deployment root")
-		}
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("repository and kit parent must be existing directories")
-		}
-	}
-	if inside(opts.Root, opts.PasswordFile) {
-		return errors.New("restic password file must be outside deployment root")
-	}
-	info, err := os.Lstat(opts.PasswordFile)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("restic password file must be a private regular file")
-	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("restic password file must be owned by operator")
-	}
-	return nil
-}
-
-func inside(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
-func createKit(ctx context.Context, opts BackupOptions, m manifest, id, resticDigest string) (string, error) {
-	path := filepath.Join(opts.KitParent, m.Name+"-"+id)
-	if err := os.Mkdir(path, 0700); err != nil {
-		return "", err
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.RemoveAll(path)
-		}
-	}()
-	if err := copyFile(ctx, opts.ConfigPath, filepath.Join(path, "config.json")); err != nil {
-		return "", err
-	}
-	if err := copyFile(ctx, opts.PasswordFile, filepath.Join(path, "restic-password")); err != nil {
-		return "", err
-	}
-	if err := writeJSON(filepath.Join(path, "manifest.json"), m); err != nil {
-		return "", err
-	}
-	manifestBytes, err := os.ReadFile(filepath.Join(path, "manifest.json"))
+	policy, err := networkpolicy.New(record.Policy)
 	if err != nil {
-		return "", err
+		return err
 	}
-	hash := sha256.Sum256(manifestBytes)
-	meta := kit{Version: 1, Name: m.Name, Image: m.Image, ResticDigest: resticDigest, SnapshotID: id,
-		Repository: opts.Repository, ManifestSHA256: hex.EncodeToString(hash[:]), CreatedAt: time.Now().UTC()}
-	if err := writeJSON(filepath.Join(path, "kit.json"), meta); err != nil {
-		return "", err
+	remotePW := opts.Remote.PasswordFile
+	if remotePW == "" {
+		remotePW = opts.PasswordFile
 	}
-	ok = true
-	return path, nil
+	rr := opts.RemoteRestic
+	if rr == nil {
+		rr = CommandRemoteRestic{
+			ImageDigest: record.ResticDigest,
+			Network:     policy.BackupBridge,
+			WorkerIP:    policy.BackupWorker.String(),
+		}
+	}
+	return WithBackupEgress(ctx, policy, opts.NFT, func() error {
+		if err := rr.Copy(ctx, opts.Repository, opts.PasswordFile, remoteRepo, remotePW, opts.Remote.CredentialsFile, id); err != nil {
+			return err
+		}
+		if err := rr.CheckRemote(ctx, remoteRepo, remotePW, opts.Remote.CredentialsFile); err != nil {
+			return err
+		}
+		return rr.RetainRemote(ctx, remoteRepo, remotePW, opts.Remote.CredentialsFile, tag)
+	})
 }

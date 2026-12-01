@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"time"
 
 	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/deployment"
@@ -60,12 +62,26 @@ func freshPlan(ctx context.Context, path, root string, c config.Config, plan pla
 	}
 	front := netip.PrefixFrom(plan.Policy.Private.Addr(), 24)
 	app := secondHalf(plan.Policy.Private)
+	if policy, pErr := networkpolicy.New(plan.Policy); pErr == nil {
+		front = policy.Front
+		app = policy.App
+	}
 	for _, prefix := range occupied {
 		if !prefix.Overlaps(plan.Policy.Private) {
 			continue
 		}
-		if existingErr == nil && (prefix == front || prefix == app || (prefix.Bits() == 32 && (front.Overlaps(prefix) || app.Overlaps(prefix)))) {
+		if existingErr == nil && (prefix == front || prefix == app ||
+			(prefix.Bits() == 32 && (front.Overlaps(prefix) || app.Overlaps(prefix)))) {
 			continue
+		}
+		if existingErr == nil {
+			if policy, pErr := networkpolicy.New(plan.Policy); pErr == nil {
+				if (policy.Remote.IsValid() && (prefix == policy.Remote || (prefix.Bits() == 32 && policy.Remote.Overlaps(prefix)))) ||
+					(policy.Origin.IsValid() && (prefix == policy.Origin || (prefix.Bits() == 32 && policy.Origin.Overlaps(prefix)))) ||
+					(policy.Backup.IsValid() && (prefix == policy.Backup || (prefix.Bits() == 32 && policy.Backup.Overlaps(prefix)))) {
+					continue
+				}
+			}
 		}
 		return errors.New("saved plan is stale: private CIDR now overlaps a known network")
 	}
@@ -104,4 +120,36 @@ func validateDataRoot(ctx context.Context, root string, plan planRecord, checkDB
 		return false, errors.New("restored deployment identity differs from saved plan")
 	}
 	return true, nil
+}
+
+func runPolicyRestoreStreams(args []string, s streams) int {
+	flags := flag.NewFlagSet("policy-restore", flag.ContinueOnError)
+	root := flags.String("root", "", "deployment root")
+	if done, code := parseFlags(flags, args, policyRestoreHelp, map[string]bool{"root": true}, s); done {
+		return code
+	}
+	if *root == "" {
+		return writeUsageError(s.err, "policy-restore", "missing required flag(s): --root", policyRestoreHelp.usage)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := policyRestoreWith(ctx, *root, realApplyDeps(nil)); err != nil {
+		return write(s.err, fmt.Sprintf("policy restore blocked: %s", err), 1)
+	}
+	return write(s.out, "Recorded owned network policy restored and verified.", 0)
+}
+
+func policyRestoreWith(ctx context.Context, root string, deps applyDeps) error {
+	record, err := deployment.Read(root)
+	if err != nil || record.Phase != "applied" {
+		return errors.New("applied ownership record required")
+	}
+	policy, err := networkpolicy.New(record.Policy)
+	if err != nil {
+		return err
+	}
+	if err := networkpolicy.VerifyBridges(ctx, policy, networkpolicy.Command(deps.run)); err != nil {
+		return err
+	}
+	return networkpolicy.Restore(ctx, policy, deployment.PolicyDir(root), deps.nft)
 }

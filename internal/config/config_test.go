@@ -138,3 +138,62 @@ func TestConfigDigestAndJSONArrays(t *testing.T) {
 		t.Fatal("accepted unknown array field")
 	}
 }
+
+func TestRemotePostgresAndBackupConfigValidation(t *testing.T) {
+	validJSON := `{
+		"apiVersion":"vaultops.io/v1alpha1",
+		"metadata":{"name":"home"},
+		"deployment":{"runtime":"compose","location":"local"},
+		"networking":{
+			"lanAddress":"192.168.1.50",
+			"local":{"hostname":"vault.example.com","requireWanIndependence":true},
+			"remote":{
+				"enabled":true,
+				"provider":"cloudflare",
+				"hostname":"vault.example.com",
+				"tunnelID":"11111111-2222-3333-4444-555555555555",
+				"accountID":"0123456789abcdef0123456789abcdef",
+				"zoneID":"fedcba9876543210fedcba9876543210",
+				"credentialsFile":"/etc/vaultops/cf-creds.json",
+				"apiTokenFile":"/etc/vaultops/cf-api.token",
+				"externalVerify":true
+			}
+		},
+		"database":{"engine":"postgres","passwordFile":"/etc/vaultops/db.pw"},
+		"backup":{"remote":{"provider":"r2","endpoint":"https://acct.r2.cloudflarestorage.com","bucket":"vault-backups","prefix":"home/prod","credentialsFile":"/etc/vaultops/r2.env","passwordFile":"/etc/vaultops/remote-restic.pw"}}
+	}`
+	path := filepath.Join(t.TempDir(), "valid.json")
+	if err := os.WriteFile(path, []byte(validJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Read(path)
+	if err != nil {
+		t.Fatalf("expected valid config, got: %v", err)
+	}
+	if cfg.EffectiveHostname() != "vault.example.com" || cfg.DatabaseEngine() != "postgres" || !cfg.HasRemoteProvider() {
+		t.Fatalf("unexpected helper results: host=%s db=%s remote=%v", cfg.EffectiveHostname(), cfg.DatabaseEngine(), cfg.HasRemoteProvider())
+	}
+
+	invalidCases := map[string]string{
+		"split horizon mismatch": strings.Replace(validJSON, `"hostname":"vault.example.com"`, `"hostname":"other.example.com"`, 1),
+		"remote home.arpa":       strings.ReplaceAll(validJSON, `"vault.example.com"`, `"home.home.arpa"`),
+		"bad tunnel uuid":        strings.Replace(validJSON, "11111111-2222-3333-4444-555555555555", "not-a-uuid", 1),
+		"relative cred path":     strings.Replace(validJSON, "/etc/vaultops/cf-creds.json", "relative/creds.json", 1),
+		"sqlite with pw":         strings.Replace(validJSON, `"postgres"`, `"sqlite"`, 1),
+		"bad db engine":          strings.Replace(validJSON, `"postgres"`, `"mysql"`, 1),
+		"http s3 endpoint":       strings.Replace(validJSON, "https://acct.r2.cloudflarestorage.com", "http://acct.r2.cloudflarestorage.com", 1),
+		"bad backup prefix":      strings.Replace(validJSON, "home/prod", "home/prod/", 1),
+		"remote props no prov":   `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"networking":{"remote":{"enabled":false,"hostname":"vault.example.com"}}}`,
+	}
+	for name, body := range invalidCases {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "bad.json")
+			if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Read(p); err == nil {
+				t.Fatal("invalid configuration accepted")
+			}
+		})
+	}
+}

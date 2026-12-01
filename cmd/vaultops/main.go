@@ -60,6 +60,10 @@ func dispatch(cmd string, args []string, s streams) (int, bool) {
 		return runStatusStreams(args, s), true
 	case "doctor":
 		return runDoctorStreams(args, s), true
+	case "access":
+		return runAccessStreams(args, s), true
+	case "audit":
+		return runAuditStreams(args, s), true
 	case "enroll":
 		return runEnrollStreams(args, s), true
 	case "enroll-close":

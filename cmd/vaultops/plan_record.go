@@ -54,8 +54,15 @@ func buildPlan(ctx context.Context, path string, c config.Config, run preflight.
 	if err != nil {
 		return record, policy, facts, err
 	}
-	spec := networkpolicy.Spec{Name: c.Metadata.Name, Private: private,
-		LAN: lan.Prefix, LANAddress: lan.Address, LANDevice: lan.Interface}
+	spec := networkpolicy.Spec{
+		Name:            c.Metadata.Name,
+		Private:         private,
+		LAN:             lan.Prefix,
+		LANAddress:      lan.Address,
+		LANDevice:       lan.Interface,
+		HasRemote:       c.HasRemoteProvider(),
+		HasBackupEgress: c.Backup != nil && c.Backup.Remote != nil,
+	}
 	policy, err = networkpolicy.New(spec)
 	if err != nil {
 		return record, policy, facts, err

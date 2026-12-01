@@ -26,6 +26,8 @@ func testImages() Images {
 		Vaultwarden: "vaultwarden/server@sha256:" + strings.Repeat("a", 64),
 		Caddy:       "caddy@sha256:" + strings.Repeat("b", 64),
 		Restic:      "restic/restic@sha256:" + strings.Repeat("c", 64),
+		Postgres:    "postgres@sha256:" + strings.Repeat("d", 64),
+		Cloudflared: "cloudflare/cloudflared@sha256:" + strings.Repeat("e", 64),
 	}
 }
 
@@ -34,7 +36,13 @@ func TestQualifiedImagesAreDigestPinned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QualifiedImages() failed: %v", err)
 	}
-	for _, ref := range []string{images.VaultwardenDigest(), images.CaddyDigest(), images.ResticDigest()} {
+	for _, ref := range []string{
+		images.VaultwardenDigest(),
+		images.CaddyDigest(),
+		images.ResticDigest(),
+		images.PostgresDigest(),
+		images.CloudflaredDigest(),
+	} {
 		if !imageRef.MatchString(ref) {
 			t.Errorf("qualified image %q is not a valid digest reference", ref)
 		}
@@ -116,5 +124,47 @@ func TestEnrollmentRestrictedToRecordedLAN(t *testing.T) {
 		if _, err := EnrollmentCaddy(p, netip.MustParseAddr(address)); err == nil {
 			t.Errorf("accepted enrollment client %s", address)
 		}
+	}
+}
+
+func TestRenderPostgresAndRemoteTunnel(t *testing.T) {
+	p, err := networkpolicy.New(networkpolicy.Spec{
+		Name: "home", Private: netip.MustParsePrefix("10.80.0.0/23"),
+		LAN:        netip.MustParsePrefix("192.168.7.0/24"),
+		LANAddress: netip.MustParseAddr("192.168.7.10"), LANDevice: "eth0",
+		HasRemote: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := RenderWithOptions(RenderOptions{
+		Root: "/srv/vaultops/home", Policy: p, Images: testImages(),
+		Hostname: "vault.example.com", DatabaseEngine: "postgres", HasRemote: true, TunnelCredentials: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"db:", "POSTGRES_PASSWORD_FILE: /run/secrets/db-password",
+		"db.env", "tunnel:", "/etc/cloudflared/config.yml",
+		"origin:", p.OriginBridge, p.RemoteBridge, p.DBApp.String(),
+		p.RemoteGateway.String() + ":8444:8444/tcp", p.OriginApp.String(), OriginCaddyFile,
+	} {
+		if !strings.Contains(files.Compose, want) {
+			t.Errorf("Compose missing %q", want)
+		}
+	}
+	if !strings.Contains(files.Caddy, "https://vault.example.com:8443") || strings.Contains(files.Caddy, ":8444") {
+		t.Errorf("LAN Caddyfile unexpected:\n%s", files.Caddy)
+	}
+	for _, want := range []string{
+		"http://vault.example.com:8444", "respond /admin* 403", "reverse_proxy " + p.VaultApp.String() + ":8080",
+	} {
+		if !strings.Contains(files.OriginCaddy, want) {
+			t.Errorf("OriginCaddyfile missing %q", want)
+		}
+	}
+	if strings.Count(files.Compose, "ports:") != 2 {
+		t.Fatal("expected exactly proxy LAN port and origin remote-gateway port")
 	}
 }

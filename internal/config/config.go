@@ -6,14 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"regexp"
 	"syscall"
-
-	"vaultops.local/foundation/internal/networking"
 )
 
 const Version = "vaultops.io/v1alpha1"
@@ -26,6 +22,8 @@ type Config struct {
 	Metadata   Metadata   `json:"metadata"`
 	Deployment Deployment `json:"deployment"`
 	Networking Networking `json:"networking,omitempty"`
+	Database   *Database  `json:"database,omitempty"`
+	Backup     *Backup    `json:"backup,omitempty"`
 }
 
 type Metadata struct {
@@ -38,13 +36,46 @@ type Deployment struct {
 }
 
 type Networking struct {
-	Remote      Remote  `json:"remote,omitempty"`
-	PrivateCIDR *string `json:"privateCIDR,omitempty"`
-	LANAddress  *string `json:"lanAddress,omitempty"`
+	Remote      Remote    `json:"remote,omitempty"`
+	Local       *LocalNet `json:"local,omitempty"`
+	PrivateCIDR *string   `json:"privateCIDR,omitempty"`
+	LANAddress  *string   `json:"lanAddress,omitempty"`
+}
+
+type LocalNet struct {
+	Hostname               string `json:"hostname,omitempty"`
+	RequireWANIndependence *bool  `json:"requireWanIndependence,omitempty"`
 }
 
 type Remote struct {
-	Enabled bool `json:"enabled"`
+	Enabled         bool   `json:"enabled"`
+	Provider        string `json:"provider,omitempty"`
+	Hostname        string `json:"hostname,omitempty"`
+	TunnelID        string `json:"tunnelID,omitempty"`
+	AccountID       string `json:"accountID,omitempty"`
+	ZoneID          string `json:"zoneID,omitempty"`
+	CredentialsFile string `json:"credentialsFile,omitempty"`
+	TokenFile       string `json:"tokenFile,omitempty"`
+	APITokenFile    string `json:"apiTokenFile,omitempty"`
+	ExternalVerify  bool   `json:"externalVerify,omitempty"`
+}
+
+type Database struct {
+	Engine       string `json:"engine"`
+	PasswordFile string `json:"passwordFile,omitempty"`
+}
+
+type Backup struct {
+	Remote *RemoteBackup `json:"remote,omitempty"`
+}
+
+type RemoteBackup struct {
+	Provider        string `json:"provider"`
+	Endpoint        string `json:"endpoint"`
+	Bucket          string `json:"bucket"`
+	Prefix          string `json:"prefix,omitempty"`
+	CredentialsFile string `json:"credentialsFile"`
+	PasswordFile    string `json:"passwordFile,omitempty"`
 }
 
 func NewLocal(name string) (Config, error) {
@@ -69,6 +100,30 @@ func NewLocalWithNetworking(name, lanAddress, privateCIDR string) (Config, error
 	return c, c.Validate()
 }
 
+// EffectiveHostname returns the configured split-horizon/local hostname or the default .home.arpa name.
+func (c Config) EffectiveHostname() string {
+	if c.Networking.Local != nil && c.Networking.Local.Hostname != "" {
+		return c.Networking.Local.Hostname
+	}
+	if c.Networking.Remote.Hostname != "" {
+		return c.Networking.Remote.Hostname
+	}
+	return c.Metadata.Name + ".home.arpa"
+}
+
+// DatabaseEngine returns "sqlite" or "postgres".
+func (c Config) DatabaseEngine() string {
+	if c.Database != nil && c.Database.Engine != "" {
+		return c.Database.Engine
+	}
+	return "sqlite"
+}
+
+// HasRemoteProvider reports whether a remote ingress adapter is configured.
+func (c Config) HasRemoteProvider() bool {
+	return c.Networking.Remote.Provider != ""
+}
+
 // Digest returns the canonical SHA-256 digest of the validated configuration.
 func (c Config) Digest() ([32]byte, error) {
 	data, err := json.Marshal(c)
@@ -76,34 +131,6 @@ func (c Config) Digest() ([32]byte, error) {
 		return [32]byte{}, err
 	}
 	return sha256.Sum256(data), nil
-}
-
-func (c Config) Validate() error {
-	if c.APIVersion != Version {
-		return fmt.Errorf("apiVersion must be %q", Version)
-	}
-	if !deploymentName.MatchString(c.Metadata.Name) || c.Metadata.Name[len(c.Metadata.Name)-1] == '-' {
-		return errors.New("metadata.name must be a lowercase DNS label of at most 40 characters")
-	}
-	if c.Deployment.Runtime != "compose" || c.Deployment.Location != "local" {
-		return errors.New("configuration supports only local Compose deployment")
-	}
-	if c.Networking.Remote.Enabled {
-		return errors.New("remote access is unavailable")
-	}
-	if c.Networking.PrivateCIDR != nil {
-		if _, err := networking.ParseOwnedCIDR(*c.Networking.PrivateCIDR); err != nil {
-			return err
-		}
-	}
-	if c.Networking.LANAddress != nil {
-		address, err := netip.ParseAddr(*c.Networking.LANAddress)
-		if err != nil || !address.Is4() || !address.IsPrivate() ||
-			address.IsLoopback() || address.IsUnspecified() || address.IsMulticast() {
-			return errors.New("lanAddress must be a private LAN IPv4 address")
-		}
-	}
-	return nil
 }
 
 func Read(path string) (Config, error) {

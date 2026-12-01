@@ -21,10 +21,11 @@ type fileHash struct {
 }
 
 type manifest struct {
-	Version int        `json:"version"`
-	Name    string     `json:"name"`
-	Image   string     `json:"image"`
-	Files   []fileHash `json:"files"`
+	Version        int        `json:"version"`
+	Name           string     `json:"name"`
+	Image          string     `json:"image"`
+	DatabaseEngine string     `json:"databaseEngine,omitempty"`
+	Files          []fileHash `json:"files"`
 }
 
 func copyTree(ctx context.Context, source, target string) error {
@@ -102,7 +103,17 @@ func copyFile(ctx context.Context, source, target string) (err error) {
 }
 
 func makeManifest(ctx context.Context, root, name, image string) (manifest, error) {
+	return makeManifestWithEngine(ctx, root, name, image, "sqlite")
+}
+
+func makeManifestWithEngine(ctx context.Context, root, name, image, engine string) (manifest, error) {
+	if engine == "" {
+		engine = "sqlite"
+	}
 	m := manifest{Version: 1, Name: name, Image: image}
+	if engine != "sqlite" {
+		m.DatabaseEngine = engine
+	}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -132,9 +143,15 @@ func makeManifest(ctx context.Context, root, name, image string) (manifest, erro
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
 	required := map[string]bool{
-		"data/db.sqlite3": false, "config.json": false, "Caddyfile": false,
+		"config.json": false, "Caddyfile": false,
 		"caddy-data/caddy/pki/authorities/local/root.crt": false,
 		"caddy-data/caddy/pki/authorities/local/root.key": false,
+	}
+	if engine == "postgres" {
+		required["db/vaultwarden.dump"] = false
+		required["secrets/db-password"] = false
+	} else {
+		required["data/db.sqlite3"] = false
 	}
 	for _, file := range m.Files {
 		if _, ok := required[file.Path]; ok {
@@ -179,7 +196,7 @@ func verifyManifest(ctx context.Context, root string, expected manifest) error {
 	if expected.Version != 1 || expected.Name == "" || expected.Image == "" || len(expected.Files) < 5 {
 		return errors.New("invalid recovery manifest")
 	}
-	actual, err := makeManifest(ctx, root, expected.Name, expected.Image)
+	actual, err := makeManifestWithEngine(ctx, root, expected.Name, expected.Image, expected.DatabaseEngine)
 	if err != nil {
 		return err
 	}
