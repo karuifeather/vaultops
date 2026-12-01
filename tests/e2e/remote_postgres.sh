@@ -32,7 +32,7 @@ docker volume rm vo-t1-docker vo-t1-containerd vo-t2-docker vo-t2-containerd >/d
 start_pg_target vo-target-3 172.30.10.12 vo-t3
 pass "target-3 ready with pinned PostgreSQL and Cloudflared digests"
 
-docker exec vo-target-3 bash -c '
+docker exec -i vo-target-3 bash -eu -s <<'INIT_PG'
   jq -n --arg tag "0123456789abcdef0123456789abcdef" --arg sec "$(head -c 32 /dev/zero | base64)" --arg tid "11111111-2222-3333-4444-555555555555" \
     '{AccountTag:$tag,TunnelSecret:$sec,TunnelID:$tid}' > /root/cf-creds.json
   printf "synthetic-cf-api-token\n" > /root/cf-api.tok
@@ -40,18 +40,18 @@ docker exec vo-target-3 bash -c '
   chmod 0600 /root/cf-creds.json /root/cf-api.tok /root/r2.env
 
   vaultops init --config /root/vaultops-pg.json --name homepg
-  jq ".networking = {
-    lanAddress: \"172.30.10.12\",
-    local: {hostname: \"vault.example.test\"},
+  jq '.networking = {
+    lanAddress: "172.30.10.12",
+    local: {hostname: "vault.example.test"},
     remote: {
-      enabled: true, provider: \"cloudflare\", hostname: \"vault.example.test\",
-      tunnelID: \"11111111-2222-3333-4444-555555555555\",
-      accountID: \"0123456789abcdef0123456789abcdef\",
-      zoneID: \"fedcba9876543210fedcba9876543210\",
-      credentialsFile: \"/root/cf-creds.json\"
+      enabled: true, provider: "cloudflare", hostname: "vault.example.test",
+      tunnelID: "11111111-2222-3333-4444-555555555555",
+      accountID: "0123456789abcdef0123456789abcdef",
+      zoneID: "fedcba9876543210fedcba9876543210",
+      credentialsFile: "/root/cf-creds.json"
     }
-  } | .database = {engine: \"postgres\"}
-    | .backup = {remote: {provider: \"r2\", endpoint: \"https://r2.invalid.test\", bucket: \"vault-bkp\", prefix: \"homepg\", credentialsFile: \"/root/r2.env\"}}" \
+  } | .database = {engine: "postgres"}
+    | .backup = {remote: {provider: "r2", endpoint: "https://r2.invalid.test", bucket: "vault-bkp", prefix: "homepg", credentialsFile: "/root/r2.env"}}' \
     /root/vaultops-pg.json > /root/vaultops-pg.json.tmp
   mv /root/vaultops-pg.json.tmp /root/vaultops-pg.json
   chmod 0600 /root/vaultops-pg.json
@@ -59,7 +59,7 @@ docker exec vo-target-3 bash -c '
   vaultops validate --config /root/vaultops-pg.json
   vaultops plan --config /root/vaultops-pg.json --out /root/pg-plan.json >/dev/null
   vaultops apply --config /root/vaultops-pg.json --plan /root/pg-plan.json --root /srv/vaultops/homepg
-'
+INIT_PG
 echo "172.30.10.12 vault.example.test" | docker exec -i vo-target-3 tee -a /etc/hosts >/dev/null
 docker exec vo-lan-client bash -c 'sed "s/^172\.30\.10\.11 /172.30.10.12 /; s/ home\.home\.arpa$/ vault.example.test/" /etc/hosts > /tmp/hosts && cat /tmp/hosts > /etc/hosts && rm -f /tmp/hosts'
 
