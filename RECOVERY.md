@@ -7,14 +7,19 @@ disposable-host verification pass.
 
 ## What a recovery point contains
 
-`backup` stops the owned vault and proxy services, copies the SQLite database,
-all Vaultwarden files, the configuration, Caddyfile and Caddy internal CA state
-to a private staging directory, then restarts the services before encrypting
-the capture with Restic. The write pause is bounded to at most two minutes.
+`backup` stops the owned vault and proxy services, captures the database
+(copying `data/db.sqlite3` for SQLite or running `pg_dump -Fc` for PostgreSQL),
+copies all Vaultwarden files, the configuration, Caddyfile, Caddy internal CA
+state, and PostgreSQL password reference (when configured) to a private staging
+directory, then restarts the services before encrypting the capture with Restic.
+The write pause is bounded to at most two minutes.
 The app restart is attempted even if capture fails or the operation is
-interrupted. A SQLite integrity check and file SHA-256 manifest precede the
-Restic backup. Restic runs as a pinned, isolated worker with no network, and
-`restic check --read-data` must pass before a recovery kit is published.
+interrupted. A SQLite `PRAGMA integrity_check` or isolated `pg_restore -l`
+check and file SHA-256 manifest precede the Restic backup. Local Restic runs as
+a pinned, isolated worker with no network, and `restic check --read-data` must
+pass before a recovery kit is published. If `backup.remote` (`r2` or `s3`) is
+configured, encrypted snapshots are then copied (`restic copy`) over an
+isolated egress bridge using separate `0600` S3 credentials.
 
 The kit contains the configuration, file manifest, snapshot ID, image digests,
 repository locator, and a copy of the Restic password file. It is sensitive:
@@ -73,6 +78,16 @@ vaultops restore --kit /mnt/recovery-kits/home-SNAPSHOT \
   --stage /srv/vaultops/staged-home
 ```
 
+To restore directly from an encrypted R2 or S3-compatible offsite repository
+when the original host and local backup disk are lost:
+
+```sh
+vaultops restore --kit /mnt/recovery-kits/home-SNAPSHOT \
+  --repository s3:https://<account>.r2.cloudflarestorage.com/<bucket>/<prefix> \
+  --credentials-file /etc/vaultops/r2.env \
+  --stage /srv/vaultops/staged-home
+```
+
 Restore checks the encrypted repository, the exact snapshot ID and manifest,
 all restored file hashes, SQLite integrity and configuration identity. Staging
 does not start a service or replace the source. Inspect the result and assess
@@ -94,4 +109,6 @@ before `apply`, as `apply` verifies the untouched promoted manifest first and
 then updates `config.json` and `Caddyfile` atomically). Apply recreates the
 local network policy and keeps registration closed. Confirm HTTPS trust and
 native-client sync with synthetic accounts and attachments before considering
-recovery verified. That end-to-end verification has not yet run.
+recovery verified. Clean-host SQLite and PostgreSQL recovery drills passed in
+isolated DinD verification; physical native-client and live R2/S3 offsite drills
+remain required before trusting real credentials.

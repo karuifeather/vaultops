@@ -19,7 +19,7 @@ var backupHelp = cmdHelp{
 
 var restoreHelp = cmdHelp{
 	summary: "Decrypt, stage, and integrity-check a recovery kit on a clean directory",
-	usage:   "usage: vaultops restore --kit DIR --stage NEW_DIR [--repository DIR]",
+	usage:   "usage: vaultops restore --kit DIR --stage NEW_DIR [--repository DIR|s3:URL] [--credentials-file FILE] [--remote-password-file FILE]",
 	example: "vaultops restore --kit /mnt/backup/kits/home-SNAPSHOT --repository /mnt/backup/restic --stage /srv/vaultops/staged-home",
 }
 
@@ -42,6 +42,7 @@ func runBackupStreams(args []string, s streams) int {
 	password := flags.String("password-file", "", "private Restic password file")
 	kitParent := flags.String("kit-parent", "", "independent recovery kit directory")
 	pause := flags.Int("pause-seconds", 120, "maximum write pause in seconds")
+	remoteTimeout := flags.Int("remote-timeout-seconds", 300, "maximum offsite backup sync duration in seconds")
 	required := map[string]bool{"root": true, "repository": true, "password-file": true, "kit-parent": true}
 	if done, code := parseFlags(flags, args, backupHelp, required, s); done {
 		return code
@@ -49,24 +50,34 @@ func runBackupStreams(args []string, s streams) int {
 	if !requireFlags(s, "backup", backupHelp.usage, reqFlag{"root", *root}, reqFlag{"repository", *repo}, reqFlag{"password-file", *password}, reqFlag{"kit-parent", *kitParent}) {
 		return 2
 	}
+	if *remoteTimeout < 1 || *remoteTimeout > 1800 {
+		return writeUsageError(s.err, "backup", "--remote-timeout-seconds must be between 1 and 1800", backupHelp.usage)
+	}
 	stepProgress(s.out, "Capturing consistent vault data, running integrity checks, and verifying Restic snapshot...")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	result, err := recovery.Backup(ctx, recovery.BackupOptions{
 		Root: *root, ConfigPath: filepath.Join(*root, "config.json"), Repository: *repo,
 		PasswordFile: *password, KitParent: *kitParent, PauseLimit: time.Duration(*pause) * time.Second,
+		RemoteTimeout: time.Duration(*remoteTimeout) * time.Second, NFT: nftCommand,
 	})
 	if err != nil {
 		return write(s.err, fmt.Sprintf("backup failed: %s", err), 1)
 	}
-	return write(s.out, fmt.Sprintf("Encrypted snapshot %s checked; recovery kit: %s. Clean-host restore remains unverified.\nNext: copy the kit and repository off-host and test clean-host restore:\n  vaultops restore --kit %s --repository %s --stage /tmp/vaultops-restore-test", result.SnapshotID, result.KitPath, result.KitPath, *repo), 0)
+	remoteNote := ""
+	if result.RemoteStatus != "" && result.RemoteStatus != "none" {
+		remoteNote = " (offsite: " + result.RemoteStatus + ")"
+	}
+	return write(s.out, fmt.Sprintf("Encrypted snapshot %s checked%s; recovery kit: %s. Clean-host restore remains unverified.\nNext: copy the kit and repository off-host and test clean-host restore:\n  vaultops restore --kit %s --repository %s --stage /tmp/vaultops-restore-test", result.SnapshotID, remoteNote, result.KitPath, result.KitPath, *repo), 0)
 }
 
 func runRestoreStreams(args []string, s streams) int {
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	kit := flags.String("kit", "", "independent recovery kit directory")
 	stage := flags.String("stage", "", "new private staging directory")
-	repo := flags.String("repository", "", "repository mounted on this host")
+	repo := flags.String("repository", "", "repository path or s3: URL")
+	creds := flags.String("credentials-file", "", "private S3/R2 credentials env file (0600) when restoring from s3:")
+	remotePW := flags.String("remote-password-file", "", "separate remote Restic password file if distinct from kit")
 	required := map[string]bool{"kit": true, "stage": true}
 	if done, code := parseFlags(flags, args, restoreHelp, required, s); done {
 		return code
@@ -74,10 +85,13 @@ func runRestoreStreams(args []string, s streams) int {
 	if !requireFlags(s, "restore", restoreHelp.usage, reqFlag{"kit", *kit}, reqFlag{"stage", *stage}) {
 		return 2
 	}
-	stepProgress(s.out, "Restoring snapshot from Restic repository and verifying manifest/SQLite integrity...")
+	stepProgress(s.out, "Restoring snapshot from Restic repository and verifying manifest/database integrity...")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := recovery.Restore(ctx, recovery.RestoreOptions{KitPath: *kit, Stage: *stage, Repository: *repo}); err != nil {
+	if err := recovery.Restore(ctx, recovery.RestoreOptions{
+		KitPath: *kit, Stage: *stage, Repository: *repo,
+		RemoteCredentialsFile: *creds, RemotePasswordFile: *remotePW,
+	}); err != nil {
 		return write(s.err, fmt.Sprintf("restore failed: %s", err), 1)
 	}
 	return write(s.out, fmt.Sprintf("Restore staged and integrity checked in %s. The restored data is not serving.\nNext: inspect staged files, then promote:\n  vaultops promote --stage %s --root /srv/vaultops/restored --confirm promote-restored-vault", *stage, *stage), 0)

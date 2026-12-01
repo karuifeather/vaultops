@@ -7,14 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"vaultops.local/foundation/internal/access"
 	"vaultops.local/foundation/internal/compose"
 	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/deployment"
 	"vaultops.local/foundation/internal/networkpolicy"
+	"vaultops.local/foundation/internal/operations"
 	"vaultops.local/foundation/internal/preflight"
 	"vaultops.local/foundation/internal/recovery"
 )
@@ -100,21 +101,16 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err != nil {
 		return err
 	}
-	files, err := compose.Render(root, policy, images, compose.Hostname(c.Metadata.Name))
+	files, err := compose.RenderWithOptions(compose.RenderOptions{
+		Root: root, Policy: policy, Images: images, Hostname: c.EffectiveHostname(),
+		DatabaseEngine: c.DatabaseEngine(), HasRemote: c.HasRemoteProvider(),
+		TunnelCredentials: c.Networking.Remote.CredentialsFile != "",
+	})
 	if err != nil {
 		return err
 	}
-	_, digest, found := strings.Cut(images.VaultwardenDigest(), "@")
-	if !found {
-		return errors.New("qualified Vaultwarden image has no digest")
-	}
-	_, resticDigest, found := strings.Cut(images.ResticDigest(), "@")
-	if !found {
-		return errors.New("qualified Restic image has no digest")
-	}
-	newRecord := deployment.Record{Name: c.Metadata.Name, ConfigDigest: plan.ConfigDigest,
-		ImageDigest: digest, ResticDigest: resticDigest, Policy: plan.Policy, Phase: "pending"}
-	if err := newRecord.Validate(); err != nil {
+	newRecord, err := buildRecord(c, plan, images)
+	if err != nil {
 		return err
 	}
 	if err := deployment.PrepareRoot(root); err != nil {
@@ -127,27 +123,7 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	defer unlock()
 	existing, readErr := deployment.Read(root)
 	if readErr == nil {
-		if existing.Phase != "applied" || existing.Name != newRecord.Name ||
-			existing.ConfigDigest != newRecord.ConfigDigest || existing.Policy != newRecord.Policy ||
-			existing.ImageDigest != newRecord.ImageDigest || existing.ResticDigest != newRecord.ResticDigest {
-			return errors.New("existing deployment differs from the saved plan; reconcile before apply")
-		}
-		if err := networkpolicy.Verify(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
-			return err
-		}
-		if err := networkpolicy.VerifyBridges(ctx, policy, networkpolicy.Command(deps.run)); err != nil {
-			return err
-		}
-		if err := verifyComposeFiles(root, files); err != nil {
-			return err
-		}
-		if err := verifyConfigFile(root, plan.ConfigDigest); err != nil {
-			return err
-		}
-		if err := ensureServiceDataOwnership(root); err != nil {
-			return err
-		}
-		return compose.Start(ctx, root, compose.Runner(deps.run))
+		return applyExisting(ctx, root, existing, newRecord, policy, files, plan, c, deps)
 	}
 	if !os.IsNotExist(readErr) {
 		return readErr
@@ -156,126 +132,124 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err != nil {
 		return err
 	}
+	op, _ := operations.Begin(root, "apply", "prepare")
 	if err := deployment.Write(root, newRecord); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return err
 	}
 	if err := writeConfigFile(root, c, restored); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
+		return err
+	}
+	if err := prepareDeploymentSecrets(root, c, policy, restored); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return err
 	}
 	stepProgress(deps.progress, "[2/4] Creating isolated bridges and installing nftables policy...")
 	created, err := networkpolicy.EnsureBridges(ctx, policy, networkpolicy.Command(deps.run))
 	if err != nil {
 		_ = networkpolicy.RemoveEmptyBridges(ctx, policy, created, networkpolicy.Command(deps.run))
+		_ = operations.Finish(root, op, "pending", err)
 		return err
 	}
 	if err := networkpolicy.Install(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return fmt.Errorf("policy install incomplete; pending state retained for manual reconciliation: %w", err)
 	}
 	stepProgress(deps.progress, "[3/4] Writing stack files and installing systemd boot units...")
 	if err := writeComposeFiles(root, files, restored); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
 	if err := deps.boot(ctx, root, c.Metadata.Name); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
 	if err := networkpolicy.Verify(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
+		return rollbackApply(ctx, root, policy, created, err, deps)
+	}
+	if err := restorePostgresIfNeeded(ctx, root, c, deps); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
 	stepProgress(deps.progress, "[4/4] Verifying policy and starting isolated containers...")
 	if err := compose.Start(ctx, root, compose.Runner(deps.run)); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return rollbackApply(ctx, root, policy, created, err, deps)
+	}
+	if c.HasRemoteProvider() {
+		if _, err := access.EnsureInitialized(root, c.Networking.Remote.Provider, c.EffectiveHostname()); err != nil {
+			_ = operations.Finish(root, op, "pending", err)
+			return rollbackApply(ctx, root, policy, created, err, deps)
+		}
 	}
 	newRecord.Phase = "applied"
 	if err := deployment.Write(root, newRecord); err != nil {
+		_ = operations.Finish(root, op, "pending", err)
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
+	_ = operations.Finish(root, op, "applied", nil)
 	return nil
 }
 
-func writeComposeFiles(root string, files compose.Files, restored bool) error {
-	if restored {
-		if err := replaceRestoredCaddy(root, files.Caddy); err != nil {
-			return err
+func buildRecord(c config.Config, plan planRecord, images compose.Images) (deployment.Record, error) {
+	_, digest, found := strings.Cut(images.VaultwardenDigest(), "@")
+	if !found {
+		return deployment.Record{}, errors.New("qualified Vaultwarden image has no digest")
+	}
+	_, resticDigest, found := strings.Cut(images.ResticDigest(), "@")
+	if !found {
+		return deployment.Record{}, errors.New("qualified Restic image has no digest")
+	}
+	var pgDigest, cfDigest string
+	if c.DatabaseEngine() == "postgres" {
+		_, pgDigest, found = strings.Cut(images.PostgresDigest(), "@")
+		if !found {
+			return deployment.Record{}, errors.New("qualified PostgreSQL image has no digest")
 		}
 	}
-	for name, content := range map[string]string{
-		compose.ComposeFile: files.Compose, compose.CaddyFile: files.Caddy,
-		compose.EnrollmentFile: files.Enrollment,
-	} {
-		if restored && name == compose.CaddyFile {
-			continue
-		}
-		path := filepath.Join(root, name)
-		if err := writeOwnedFileMode(path, content, name == compose.CaddyFile); err != nil {
-			return err
+	if c.HasRemoteProvider() {
+		_, cfDigest, found = strings.Cut(images.CloudflaredDigest(), "@")
+		if !found {
+			return deployment.Record{}, errors.New("qualified Cloudflared image has no digest")
 		}
 	}
-	return ensureServiceDataOwnership(root)
+	rec := deployment.Record{Name: c.Metadata.Name, ConfigDigest: plan.ConfigDigest,
+		ImageDigest: digest, ResticDigest: resticDigest,
+		DatabaseEngine: c.DatabaseEngine(), PostgresDigest: pgDigest, CloudflaredDigest: cfDigest,
+		Policy: plan.Policy, Phase: "pending"}
+	if c.DatabaseEngine() == "sqlite" {
+		rec.DatabaseEngine = ""
+	}
+	return rec, rec.Validate()
 }
 
-func rollbackApply(ctx context.Context, root string, policy networkpolicy.Policy, created []string, cause error, deps applyDeps) error {
-	_, statErr := os.Lstat(filepath.Join(root, compose.ComposeFile))
-	var stopErr error
-	if os.IsNotExist(statErr) {
-		stopErr = networkpolicy.BridgesEmpty(ctx, policy, networkpolicy.Command(deps.run))
-	} else if statErr != nil {
-		stopErr = statErr
-	} else {
-		stopErr = compose.Stop(ctx, root, compose.Runner(deps.run))
+func applyExisting(ctx context.Context, root string, existing, newRecord deployment.Record, policy networkpolicy.Policy, files compose.Files, plan planRecord, c config.Config, deps applyDeps) error {
+	if existing.Phase != "applied" || existing.Name != newRecord.Name ||
+		existing.ConfigDigest != newRecord.ConfigDigest || existing.Policy != newRecord.Policy ||
+		existing.ImageDigest != newRecord.ImageDigest || existing.ResticDigest != newRecord.ResticDigest ||
+		existing.DatabaseEngine != newRecord.DatabaseEngine || existing.PostgresDigest != newRecord.PostgresDigest ||
+		existing.CloudflaredDigest != newRecord.CloudflaredDigest {
+		return errors.New("existing deployment differs from the saved plan; reconcile before apply")
 	}
-	if stopErr != nil {
-		return fmt.Errorf("%w; owned services may still run: %v", cause, stopErr)
-	}
-	rollbackErr := networkpolicy.Rollback(ctx, policy, deployment.PolicyDir(root), deps.nft,
-		func(ctx context.Context) error {
-			if statErr == nil {
-				if err := servicesStopped(ctx, root, compose.Runner(deps.run)); err != nil {
-					return err
-				}
-			}
-			return networkpolicy.BridgesEmpty(ctx, policy, networkpolicy.Command(deps.run))
-		})
-	if rollbackErr != nil {
-		return fmt.Errorf("%w; policy retained for reconciliation: %v", cause, rollbackErr)
-	}
-	if err := networkpolicy.RemoveEmptyBridges(ctx, policy, created, networkpolicy.Command(deps.run)); err != nil {
-		return fmt.Errorf("%w; owned bridges retained: %v", cause, err)
-	}
-	return fmt.Errorf("%w; pending state blocks any retained boot unit until reconciliation", cause)
-}
-
-func nftCommand(ctx context.Context, input []byte, args ...string) ([]byte, error) {
-	return commandInput(ctx, input, args...)
-}
-
-func runPolicyRestoreStreams(args []string, s streams) int {
-	flags := flag.NewFlagSet("policy-restore", flag.ContinueOnError)
-	root := flags.String("root", "", "deployment root")
-	if done, code := parseFlags(flags, args, policyRestoreHelp, map[string]bool{"root": true}, s); done {
-		return code
-	}
-	if *root == "" {
-		return writeUsageError(s.err, "policy-restore", "missing required flag(s): --root", policyRestoreHelp.usage)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := policyRestoreWith(ctx, *root, realApplyDeps(nil)); err != nil {
-		return write(s.err, fmt.Sprintf("policy restore blocked: %s", err), 1)
-	}
-	return write(s.out, "Recorded owned network policy restored and verified.", 0)
-}
-
-func policyRestoreWith(ctx context.Context, root string, deps applyDeps) error {
-	record, err := deployment.Read(root)
-	if err != nil || record.Phase != "applied" {
-		return errors.New("applied ownership record required")
-	}
-	policy, err := networkpolicy.New(record.Policy)
-	if err != nil {
+	if err := networkpolicy.Verify(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
 		return err
 	}
 	if err := networkpolicy.VerifyBridges(ctx, policy, networkpolicy.Command(deps.run)); err != nil {
 		return err
 	}
-	return networkpolicy.Restore(ctx, policy, deployment.PolicyDir(root), deps.nft)
+	if err := verifyComposeFiles(root, files); err != nil {
+		return err
+	}
+	if err := verifyConfigFile(root, plan.ConfigDigest); err != nil {
+		return err
+	}
+	if err := ensureServiceDataOwnership(root); err != nil {
+		return err
+	}
+	if err := prepareDeploymentSecrets(root, c, policy, false); err != nil {
+		return err
+	}
+	return compose.Start(ctx, root, compose.Runner(deps.run))
 }

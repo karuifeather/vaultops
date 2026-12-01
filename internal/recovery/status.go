@@ -15,6 +15,7 @@ type backupEvidence struct {
 	KitPath    string    `json:"kitPath"`
 	CheckedAt  time.Time `json:"checkedAt"`
 	Retention  string    `json:"retention"`
+	Remote     string    `json:"remote,omitempty"`
 }
 
 func recordBackup(root string, evidence backupEvidence) error {
@@ -41,6 +42,7 @@ func recordBackup(root string, evidence backupEvidence) error {
 }
 
 const StatusVerifiedSnapshot = "verified encrypted snapshot; restore not verified"
+const StatusVerifiedLocalRemote = "verified local+remote encrypted snapshot; restore not verified"
 
 // Observe reports repository-integrity evidence only. It does not claim an
 // end-to-end restore or application-level sync has been verified.
@@ -70,6 +72,15 @@ func Observe(root string) (string, error) {
 	}
 	if evidence.Retention != "succeeded" {
 		return "verified snapshot; retention pending", nil
+	}
+	if evidence.Remote == "failed" {
+		return "verified local snapshot; remote sync failed", nil
+	}
+	if evidence.Remote == "pending" {
+		return "verified local snapshot; remote sync pending", nil
+	}
+	if evidence.Remote == "succeeded" {
+		return StatusVerifiedLocalRemote, nil
 	}
 	return StatusVerifiedSnapshot, nil
 }

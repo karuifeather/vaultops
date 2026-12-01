@@ -4,7 +4,7 @@ This guide describes the intended local-only Compose path. It is not a supported
 
 ## Hostname and HTTPS trust
 
-The local URL is `https://<deployment-name>.home.arpa`. Configure your LAN DNS resolver with an A record for that hostname pointing to the `networking.lanAddress` in the deployment configuration. Do not add a public DNS record or router port forwarding for this path. Devices using VPN, private DNS or DNS over HTTPS may bypass your LAN resolver; configure those devices to use the local answer when on the LAN. The LAN DNS resolver and route must remain available when WAN is disconnected.
+By default, the local URL is `https://<deployment-name>.home.arpa`. For split-horizon LAN + remote access, set `networking.local.hostname` and `networking.remote.hostname` to the same DNS name (for example `vault.example.com`). Configure your LAN DNS resolver with an A record for that hostname pointing to the `networking.lanAddress` in the deployment configuration. Do not add router port forwarding for the LAN listener. Devices using VPN, private DNS or DNS over HTTPS may bypass your LAN resolver; configure those devices to use the local answer when on the LAN. The LAN DNS resolver and route must remain available when WAN is disconnected.
 
 The proxy uses [Caddy's internal CA](https://caddyserver.com/docs/caddyfile/directives/tls#internal). Its root certificate is stored under the deployment root at `caddy-data/caddy/pki/authorities/local/root.crt`. Before enrolling a device, compare that certificate's fingerprint with a copy obtained through the trusted local host path, then install the root certificate into that device's **trusted CA store** using its operating system's certificate-management instructions. Trust must be established separately on each client device. Do not bypass certificate warnings, use insecure TLS settings or copy the CA private key. Keep `caddy-data` and the CA key in protected backup and recovery material. Caddy's root may need manual trust installation when it runs in a container, as its [documentation explains](https://caddyserver.com/docs/caddyfile/directives/tls#internal).
 
@@ -29,3 +29,20 @@ The boot unit forces registration closed before starting the stack after a reboo
 ## Moving from 1Password
 
 Use [Bitwarden's 1Password import guide](https://bitwarden.com/help/import-from-1password/) after a verified recovery point exists. Review item counts and sample items before deleting anything from 1Password. Bitwarden states that importing the same file twice creates duplicates and that some content, including file attachments and Sends, requires separate handling. Export files may contain readable secrets; keep them on a trusted device and remove them after a checked import. Check current format and client support in the official guide before choosing an export method. VaultOps does not ingest exports or collect a 1Password account password or Secret Key.
+
+## Remote access controls (Cloudflare Tunnel)
+
+When configured with `networking.remote.provider: "cloudflare"`, `apply` renders an isolated `tunnel` service and installs the remote origin fence closed by default (`state/access.json`). Remote traffic traverses a dedicated remote-only Caddy origin listener (`:8444`, `/admin*` blocked) isolated from the LAN HTTPS listener.
+
+```sh
+sudo vaultops access enable --root /srv/vaultops/home
+sudo vaultops access disable --root /srv/vaultops/home
+sudo vaultops access lockdown --root /srv/vaultops/home
+sudo vaultops access unlock --root /srv/vaultops/home --confirm unlock-remote-access
+vaultops access status --root /srv/vaultops/home
+vaultops audit --root /srv/vaultops/home
+```
+
+- `disable` and `lockdown` close the kernel nftables origin fence and stop `tunnel` without restarting Vaultwarden, PostgreSQL, or LAN sessions, even during a Cloudflare API outage.
+- `lockdown` persists across reboots and blocks `access enable` and boot reconciliation until explicitly cleared with `access unlock`, which returns to `disabled`.
+- `postgres` (`17.12-alpine3.24`) and `cloudflare/cloudflared` (`2026.11.2`) multi-arch OCI index digests are pinned in `compose.QualifiedImages()`; native physical-device Bitwarden client verification over live Cloudflare edge remains manual release evidence.

@@ -14,9 +14,9 @@ fail() { echo "[FAIL] $*" >&2; exit 1; }
 
 WORK_TMP="$(mktemp -d)"
 cleanup() {
-  docker rm -f vo-target-1 vo-target-2 vo-lan-client vo-wan-client >/dev/null 2>&1 || true
+  docker rm -f vo-target-1 vo-target-2 vo-target-3 vo-target-4 vo-lan-client vo-wan-client >/dev/null 2>&1 || true
   docker network rm vo-test-lan vo-test-wan >/dev/null 2>&1 || true
-  docker volume rm vo-t1-docker vo-t1-containerd vo-t2-docker vo-t2-containerd vo-transfer >/dev/null 2>&1 || true
+  docker volume rm vo-t1-docker vo-t1-containerd vo-t2-docker vo-t2-containerd vo-t3-docker vo-t3-containerd vo-t4-docker vo-t4-containerd vo-transfer >/dev/null 2>&1 || true
   rm -rf "$WORK_TMP"
 }
 trap cleanup EXIT
@@ -54,9 +54,9 @@ start_target() {
 }
 
 cleanup_init() {
-  docker rm -f vo-target-1 vo-target-2 vo-lan-client vo-wan-client >/dev/null 2>&1 || true
+  docker rm -f vo-target-1 vo-target-2 vo-target-3 vo-target-4 vo-lan-client vo-wan-client >/dev/null 2>&1 || true
   docker network rm vo-test-lan vo-test-wan >/dev/null 2>&1 || true
-  docker volume rm vo-t1-docker vo-t1-containerd vo-t2-docker vo-t2-containerd vo-transfer >/dev/null 2>&1 || true
+  docker volume rm vo-t1-docker vo-t1-containerd vo-t2-docker vo-t2-containerd vo-t3-docker vo-t3-containerd vo-t4-docker vo-t4-containerd vo-transfer >/dev/null 2>&1 || true
 }
 cleanup_init
 
@@ -241,3 +241,8 @@ docker exec vo-lan-client bash -c 'sed "s/^172\.30\.10\.10 /172.30.10.11 /" /etc
 docker exec vo-lan-client curl -fsS --max-time 5 --cacert /tmp/root.crt -H "Authorization: Bearer $TOKEN" \
   https://home.home.arpa/api/sync | grep "$CIPHER_ID" >/dev/null
 pass "clean replacement host restored with new LAN IP and synced synthetic cipher ($PASS checks passed)"
+
+if [ "${RUN_REMOTE_PG:-1}" = "1" ]; then
+  # shellcheck source=tests/e2e/remote_postgres.sh
+  source "$ROOT_DIR/tests/e2e/remote_postgres.sh"
+fi

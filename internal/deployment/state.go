@@ -17,12 +17,15 @@ import (
 const recordFile = "deployment.json"
 
 type Record struct {
-	Name         string             `json:"name"`
-	ConfigDigest [32]byte           `json:"configDigest"`
-	ImageDigest  string             `json:"imageDigest"`
-	ResticDigest string             `json:"resticDigest"`
-	Policy       networkpolicy.Spec `json:"policy"`
-	Phase        string             `json:"phase"`
+	Name              string             `json:"name"`
+	ConfigDigest      [32]byte           `json:"configDigest"`
+	ImageDigest       string             `json:"imageDigest"`
+	ResticDigest      string             `json:"resticDigest"`
+	DatabaseEngine    string             `json:"databaseEngine,omitempty"`
+	PostgresDigest    string             `json:"postgresDigest,omitempty"`
+	CloudflaredDigest string             `json:"cloudflaredDigest,omitempty"`
+	Policy            networkpolicy.Spec `json:"policy"`
+	Phase             string             `json:"phase"`
 }
 
 var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
@@ -36,6 +39,18 @@ func (r Record) Validate() error {
 	}
 	if !imageDigest.MatchString(r.ImageDigest) || !imageDigest.MatchString(r.ResticDigest) {
 		return errors.New("deployment image digest is invalid")
+	}
+	switch r.DatabaseEngine {
+	case "", "sqlite":
+	case "postgres":
+		if !imageDigest.MatchString(r.PostgresDigest) {
+			return errors.New("deployment postgres digest is invalid")
+		}
+	default:
+		return errors.New("deployment database engine is invalid")
+	}
+	if r.Policy.HasRemote && !imageDigest.MatchString(r.CloudflaredDigest) {
+		return errors.New("deployment cloudflared digest is invalid")
 	}
 	_, err := networkpolicy.New(r.Policy)
 	return err

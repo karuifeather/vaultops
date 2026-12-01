@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"vaultops.local/foundation/internal/compose"
 	"vaultops.local/foundation/internal/config"
@@ -36,9 +37,13 @@ func servicesStopped(ctx context.Context, root string, run compose.Runner) error
 func verifyComposeFiles(root string, files compose.Files) error {
 	for name, expected := range map[string]string{
 		compose.ComposeFile: files.Compose, compose.CaddyFile: files.Caddy,
-		compose.EnrollmentFile: files.Enrollment,
+		compose.OriginCaddyFile: files.OriginCaddy, compose.EnrollmentFile: files.Enrollment,
 	} {
-		data, err := readOwnedFile(filepath.Join(root, name), name == compose.CaddyFile)
+		if expected == "" {
+			continue
+		}
+		allowGroup := name == compose.CaddyFile || name == compose.OriginCaddyFile
+		data, err := readOwnedFile(filepath.Join(root, name), allowGroup)
 		if err != nil || string(data) != expected {
 			return fmt.Errorf("owned %s differs from the saved plan", name)
 		}
@@ -102,6 +107,21 @@ func bootUnits(root, name, binary, docker string) (map[string]string, error) {
 	}
 	policyName := "vaultops-" + name + "-policy.service"
 	stackName := "vaultops-" + name + "-stack.service"
+	hasDB, hasRemote := false, false
+	if raw, err := os.ReadFile(filepath.Join(root, compose.ComposeFile)); err == nil {
+		hasDB = strings.Contains(string(raw), "\n  "+compose.DBService+":\n")
+		hasRemote = strings.Contains(string(raw), "\n  "+compose.TunnelService+":\n")
+	}
+	startSvcs := "vault proxy"
+	stopSvcs := "proxy vault"
+	if hasRemote {
+		startSvcs = "vault proxy origin"
+		stopSvcs = "tunnel origin proxy vault"
+	}
+	if hasDB {
+		startSvcs = "db " + startSvcs
+		stopSvcs = stopSvcs + " db"
+	}
 	policy := fmt.Sprintf(`[Unit]
 Description=Restore VaultOps owned network policy for %s
 Requires=docker.service
@@ -116,6 +136,10 @@ ExecStart=%s policy-restore --root %s
 [Install]
 WantedBy=multi-user.target
 `, name, stackName, binary, root)
+	reconcileLine := ""
+	if hasRemote {
+		reconcileLine = fmt.Sprintf("ExecStartPost=%s access reconcile --root %s --boot\n", binary, root)
+	}
 	stack := fmt.Sprintf(`[Unit]
 Description=Start VaultOps owned services for %s
 Requires=docker.service %s
@@ -126,13 +150,15 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=%s policy-restore --root %s
 ExecStartPre=%s enroll-close --root %s --boot
-ExecStart=%s compose --project-directory %s -f %s up -d vault proxy
-ExecStop=%s compose --project-directory %s -f %s stop proxy vault
+ExecStart=%s compose --project-directory %s -f %s up -d %s
+%sExecStop=%s compose --project-directory %s -f %s stop %s
 
 [Install]
 WantedBy=multi-user.target
 `, name, policyName, policyName, binary, root, binary, root,
-		docker, root, filepath.Join(root, compose.ComposeFile), docker, root, filepath.Join(root, compose.ComposeFile))
+		docker, root, filepath.Join(root, compose.ComposeFile), startSvcs,
+		reconcileLine,
+		docker, root, filepath.Join(root, compose.ComposeFile), stopSvcs)
 	return map[string]string{policyName: policy, stackName: stack}, nil
 }
 

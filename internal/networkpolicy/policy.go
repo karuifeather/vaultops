@@ -14,29 +14,47 @@ import (
 
 const HTTPSPort = 443
 const ProxyPort = 8443
+const RemoteOriginPort = 8444
 const AppPort = 8080
+const DBPort = 5432
 
 var safeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 var safeInterface = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,15}$`)
 
 type Spec struct {
-	Name       string
-	Private    netip.Prefix
-	LAN        netip.Prefix
-	LANAddress netip.Addr
-	LANDevice  string
+	Name            string
+	Private         netip.Prefix
+	LAN             netip.Prefix
+	LANAddress      netip.Addr
+	LANDevice       string
+	HasRemote       bool `json:"hasRemote,omitempty"`
+	HasBackupEgress bool `json:"hasBackupEgress,omitempty"`
 }
 
 type Policy struct {
-	Spec        Spec
-	Table       string
-	Front       netip.Prefix
-	App         netip.Prefix
-	FrontBridge string
-	AppBridge   string
-	ProxyFront  netip.Addr
-	ProxyApp    netip.Addr
-	VaultApp    netip.Addr
+	Spec          Spec
+	Table         string
+	RemoteTable   string
+	BackupTable   string
+	Front         netip.Prefix
+	App           netip.Prefix
+	Remote        netip.Prefix
+	Origin        netip.Prefix
+	Backup        netip.Prefix
+	FrontBridge   string
+	AppBridge     string
+	RemoteBridge  string
+	OriginBridge  string
+	BackupBridge  string
+	ProxyFront    netip.Addr
+	ProxyApp      netip.Addr
+	VaultApp      netip.Addr
+	DBApp         netip.Addr
+	OriginApp     netip.Addr
+	RemoteGateway netip.Addr
+	TunnelRemote  netip.Addr
+	ProxyOrigin   netip.Addr
+	BackupWorker  netip.Addr
 }
 
 func New(spec Spec) (Policy, error) {
@@ -56,17 +74,48 @@ func New(spec Spec) (Policy, error) {
 	base := spec.Private.Addr().As4()
 	front := netip.PrefixFrom(spec.Private.Addr(), 24)
 	base[2]++
-	app := netip.PrefixFrom(netip.AddrFrom4(base), 24)
+	appBits := 24
+	if spec.HasRemote || spec.HasBackupEgress {
+		appBits = 25
+	}
+	app := netip.PrefixFrom(netip.AddrFrom4(base), appBits)
 	hash := sha256.Sum256([]byte(spec.Name))
 	id := fmt.Sprintf("%x", hash[:4])
 	p = Policy{
 		Spec: spec, Table: "vaultops_" + id,
 		Front: front, App: app,
 		FrontBridge: "vo" + id + "f", AppBridge: "vo" + id + "a",
-		ProxyFront: host(front, 10), ProxyApp: host(app, 10), VaultApp: host(app, 11),
+		ProxyFront: host(front, 10), ProxyApp: host(app, 10), VaultApp: host(app, 11), DBApp: host(app, 12),
 	}
-	if spec.LANDevice == p.FrontBridge || spec.LANDevice == p.AppBridge {
-		return Policy{}, errors.New("LAN listener cannot use an owned bridge")
+	if spec.HasRemote || spec.HasBackupEgress {
+		remBase := base
+		remBase[3] = 128
+		p.Remote = netip.PrefixFrom(netip.AddrFrom4(remBase), 27)
+		origBase := base
+		origBase[3] = 160
+		p.Origin = netip.PrefixFrom(netip.AddrFrom4(origBase), 27)
+		bkpBase := base
+		bkpBase[3] = 192
+		p.Backup = netip.PrefixFrom(netip.AddrFrom4(bkpBase), 26)
+	}
+	if spec.HasRemote {
+		p.RemoteTable = "vaultops_" + id + "_remote"
+		p.RemoteBridge = "vo" + id + "r"
+		p.OriginBridge = "vo" + id + "o"
+		p.OriginApp = host(app, 13)
+		p.RemoteGateway = host(p.Remote, 129)
+		p.TunnelRemote = host(p.Remote, 130)
+		p.ProxyOrigin = host(p.Origin, 170)
+	}
+	if spec.HasBackupEgress {
+		p.BackupTable = "vaultops_" + id + "_backup"
+		p.BackupBridge = "vo" + id + "b"
+		p.BackupWorker = host(p.Backup, 202)
+	}
+	for _, owned := range []string{p.FrontBridge, p.AppBridge, p.RemoteBridge, p.OriginBridge, p.BackupBridge} {
+		if owned != "" && spec.LANDevice == owned {
+			return Policy{}, errors.New("LAN listener cannot use an owned bridge")
+		}
 	}
 	return p, nil
 }

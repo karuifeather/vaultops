@@ -17,9 +17,6 @@ const PromotionConfirmation = "promote-restored-vault"
 
 // VerifyPromoted checks a staged or promoted recovery root before apply may serve it.
 func VerifyPromoted(ctx context.Context, root string, checker DatabaseChecker) error {
-	if checker == nil {
-		checker = CheckSQLite
-	}
 	var meta kit
 	var m manifest
 	for _, file := range []struct {
@@ -54,8 +51,17 @@ func VerifyPromoted(ctx context.Context, root string, checker DatabaseChecker) e
 			return fmt.Errorf("restored file differs: %s", file.Path)
 		}
 	}
+	c, err := config.Read(filepath.Join(root, "config.json"))
+	if err != nil || c.Metadata.Name != meta.Name {
+		return errors.New("promoted configuration is invalid")
+	}
+	engine := c.DatabaseEngine()
+	dirs := []string{"data", "caddy-data"}
+	if engine == "postgres" {
+		dirs = append(dirs, "db", "secrets")
+	}
 	seen := make(map[string]bool)
-	for _, dir := range []string{"data", "caddy-data"} {
+	for _, dir := range dirs {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -81,14 +87,18 @@ func VerifyPromoted(ctx context.Context, root string, checker DatabaseChecker) e
 	if len(seen) != len(m.Files) {
 		return errors.New("restored data has unexpected files")
 	}
-	if err := checker(ctx, filepath.Join(root, "data", "db.sqlite3")); err != nil {
-		return err
+	if checker == nil {
+		if engine == "postgres" {
+			checker = CheckPostgresDump(meta.PostgresDigest)
+		} else {
+			checker = CheckSQLite
+		}
 	}
-	c, err := config.Read(filepath.Join(root, "config.json"))
-	if err != nil || c.Metadata.Name != meta.Name {
-		return errors.New("promoted configuration is invalid")
+	dbTarget := filepath.Join(root, "data", "db.sqlite3")
+	if engine == "postgres" {
+		dbTarget = filepath.Join(root, "db", "vaultwarden.dump")
 	}
-	return nil
+	return checker(ctx, dbTarget)
 }
 
 func Promote(ctx context.Context, stage, root, confirmation string, checker DatabaseChecker) error {

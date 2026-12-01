@@ -28,7 +28,10 @@ func CheckSQLite(ctx context.Context, path string) error {
 
 type RestoreOptions struct {
 	KitPath, Stage, Repository string
+	RemoteCredentialsFile      string
+	RemotePasswordFile         string
 	Restic                     Restic
+	RemoteRestic               RemoteRestic
 	CheckDatabase              DatabaseChecker
 }
 
@@ -46,16 +49,9 @@ func Restore(ctx context.Context, opts RestoreOptions) (err error) {
 	if repo == "" {
 		repo = meta.Repository
 	}
-	if !filepath.IsAbs(repo) || filepath.Clean(repo) != repo {
-		return errors.New("repository must be a canonical absolute local path")
-	}
-	restic := opts.Restic
-	if restic == nil {
-		restic = CommandRestic{ImageDigest: meta.ResticDigest}
-	}
-	checker := opts.CheckDatabase
-	if checker == nil {
-		checker = CheckSQLite
+	isRemote := strings.HasPrefix(repo, "s3:")
+	if !isRemote && (!filepath.IsAbs(repo) || filepath.Clean(repo) != repo) {
+		return errors.New("repository must be a canonical absolute local path or s3: URL")
 	}
 	if err := os.MkdirAll(filepath.Dir(opts.Stage), 0700); err != nil {
 		return err
@@ -69,15 +65,39 @@ func Restore(ctx context.Context, opts RestoreOptions) (err error) {
 		}
 	}()
 	password := filepath.Join(opts.KitPath, "restic-password")
-	if err = restic.Check(ctx, repo, password); err != nil {
-		return err
-	}
 	restored := filepath.Join(opts.Stage, ".restored")
 	if err = os.Mkdir(restored, 0700); err != nil {
 		return err
 	}
-	if err = restic.Restore(ctx, repo, password, meta.SnapshotID, restored); err != nil {
-		return err
+	if isRemote {
+		pw := opts.RemotePasswordFile
+		if pw == "" {
+			pw = password
+		}
+		if err = validatePrivateFile(opts.RemoteCredentialsFile); err != nil {
+			return err
+		}
+		rr := opts.RemoteRestic
+		if rr == nil {
+			rr = CommandRemoteRestic{ImageDigest: meta.ResticDigest}
+		}
+		if err = rr.CheckRemote(ctx, repo, pw, opts.RemoteCredentialsFile); err != nil {
+			return err
+		}
+		if err = rr.RestoreRemote(ctx, repo, pw, opts.RemoteCredentialsFile, meta.SnapshotID, restored); err != nil {
+			return err
+		}
+	} else {
+		restic := opts.Restic
+		if restic == nil {
+			restic = CommandRestic{ImageDigest: meta.ResticDigest}
+		}
+		if err = restic.Check(ctx, repo, password); err != nil {
+			return err
+		}
+		if err = restic.Restore(ctx, repo, password, meta.SnapshotID, restored); err != nil {
+			return err
+		}
 	}
 	point, findErr := findPoint(restored, meta.ManifestSHA256)
 	if findErr != nil {
@@ -87,25 +107,28 @@ func Restore(ctx context.Context, opts RestoreOptions) (err error) {
 	if err = verifyManifest(ctx, payload, m); err != nil {
 		return err
 	}
-	if err = checker(ctx, filepath.Join(payload, "data", "db.sqlite3")); err != nil {
-		return err
-	}
 	c, readErr := config.Read(filepath.Join(payload, "config.json"))
 	if readErr != nil || c.Metadata.Name != meta.Name {
 		return errors.New("restored configuration is invalid")
 	}
-	for _, dir := range []string{"data", "caddy-data"} {
-		if err = os.Mkdir(filepath.Join(opts.Stage, dir), 0700); err != nil {
-			return err
-		}
-		if err = copyTree(ctx, filepath.Join(payload, dir), filepath.Join(opts.Stage, dir)); err != nil {
-			return err
+	engine := c.DatabaseEngine()
+	checker := opts.CheckDatabase
+	if checker == nil {
+		if engine == "postgres" {
+			checker = CheckPostgresDump(meta.PostgresDigest)
+		} else {
+			checker = CheckSQLite
 		}
 	}
-	for _, name := range []string{"config.json", "Caddyfile"} {
-		if err = copyFile(ctx, filepath.Join(payload, name), filepath.Join(opts.Stage, name)); err != nil {
-			return err
-		}
+	dbTarget := filepath.Join(payload, "data", "db.sqlite3")
+	if engine == "postgres" {
+		dbTarget = filepath.Join(payload, "db", "vaultwarden.dump")
+	}
+	if err = checker(ctx, dbTarget); err != nil {
+		return err
+	}
+	if err = stageRestoredPayload(ctx, opts.Stage, payload, engine); err != nil {
+		return err
 	}
 	if err = writeJSON(filepath.Join(opts.Stage, "restore-manifest.json"), m); err != nil {
 		return err
@@ -116,7 +139,28 @@ func Restore(ctx context.Context, opts RestoreOptions) (err error) {
 	if err = os.RemoveAll(restored); err != nil {
 		return err
 	}
-	return VerifyPromoted(ctx, opts.Stage, checker)
+	return VerifyPromoted(ctx, opts.Stage, opts.CheckDatabase)
+}
+
+func stageRestoredPayload(ctx context.Context, stage, payload, engine string) error {
+	dirs := []string{"data", "caddy-data"}
+	if engine == "postgres" {
+		dirs = append(dirs, "db", "secrets")
+	}
+	for _, dir := range dirs {
+		if err := os.Mkdir(filepath.Join(stage, dir), 0700); err != nil {
+			return err
+		}
+		if err := copyTree(ctx, filepath.Join(payload, dir), filepath.Join(stage, dir)); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"config.json", "Caddyfile"} {
+		if err := copyFile(ctx, filepath.Join(payload, name), filepath.Join(stage, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func readKit(path string) (kit, manifest, error) {

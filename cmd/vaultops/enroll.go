@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"vaultops.local/foundation/internal/compose"
+	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/deployment"
 	"vaultops.local/foundation/internal/networkpolicy"
 	"vaultops.local/foundation/internal/preflight"
@@ -102,7 +103,8 @@ func runEnrollWithStreams(args []string, s streams, deps enrollDeps) int {
 	if err != nil {
 		return write(s.err, "enrollment blocked: invalid client IP", 1)
 	}
-	restricted, err := compose.EnrollmentCaddy(policy, address)
+	hostname := enrollmentHostname(*root, record.Name)
+	restricted, err := compose.EnrollmentCaddyWithOptions(policy, address, hostname, policy.Spec.HasRemote)
 	if err != nil {
 		return write(s.err, fmt.Sprintf("enrollment blocked: %s", err), 1)
 	}
@@ -114,7 +116,7 @@ func runEnrollWithStreams(args []string, s streams, deps enrollDeps) int {
 	if err := expectPrivate(filepath.Join(*root, compose.EnrollmentFile), "SIGNUPS_ALLOWED=false\n", false); err != nil {
 		return write(s.err, fmt.Sprintf("enrollment blocked: %s", err), 1)
 	}
-	if err := expectPrivate(filepath.Join(*root, compose.CaddyFile), compose.BaseCaddy(policy), true); err != nil {
+	if err := expectPrivate(filepath.Join(*root, compose.CaddyFile), compose.BaseCaddyWithOptions(policy, hostname, policy.Spec.HasRemote), true); err != nil {
 		return write(s.err, fmt.Sprintf("enrollment blocked: %s", err), 1)
 	}
 	marker := enrollmentPath(*root)
@@ -217,7 +219,8 @@ func closeEnrollment(ctx context.Context, root string, boot bool, deps enrollDep
 	if markerErr != nil && !os.IsNotExist(markerErr) {
 		return markerErr
 	}
-	base := compose.BaseCaddy(policy)
+	hostname := enrollmentHostname(root, record.Name)
+	base := compose.BaseCaddyWithOptions(policy, hostname, policy.Spec.HasRemote)
 	if markerErr != nil && string(currentEnv) == "SIGNUPS_ALLOWED=false\n" && string(currentCaddy) == base {
 		return nil
 	}
@@ -239,7 +242,7 @@ func closeEnrollment(ctx context.Context, root string, boot bool, deps enrollDep
 		if err != nil {
 			return errors.New("enrollment client is invalid")
 		}
-		restricted, err := compose.EnrollmentCaddy(policy, client)
+		restricted, err := compose.EnrollmentCaddyWithOptions(policy, client, hostname, policy.Spec.HasRemote)
 		if err != nil {
 			return err
 		}
@@ -282,4 +285,11 @@ func expectPrivate(path, expected string, allowGroupRead bool) error {
 		return errors.New("owned file differs from the closed plan")
 	}
 	return nil
+}
+
+func enrollmentHostname(root, name string) string {
+	if c, err := config.Read(filepath.Join(root, "config.json")); err == nil {
+		return c.EffectiveHostname()
+	}
+	return compose.Hostname(name)
 }

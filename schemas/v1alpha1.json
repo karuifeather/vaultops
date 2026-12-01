@@ -24,10 +24,82 @@
       "properties": {
         "privateCIDR": {"type": "string", "pattern": "^[0-9.]+/23$"},
         "lanAddress": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
+        "local": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"},
+            "requireWanIndependence": {"type": "boolean", "default": true}
+          }
+        },
         "remote": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"enabled": {"const": false, "default": false}}
+          "properties": {
+            "enabled": {"type": "boolean", "default": false},
+            "provider": {"const": "cloudflare"},
+            "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"},
+            "tunnelID": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+            "accountID": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "zoneID": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "credentialsFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+            "tokenFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+            "apiTokenFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+            "externalVerify": {"type": "boolean", "default": false}
+          },
+          "if": {
+            "properties": {"enabled": {"const": true}},
+            "required": ["enabled"]
+          },
+          "then": {
+            "required": ["provider", "hostname", "tunnelID"],
+            "anyOf": [
+              {"required": ["credentialsFile"]},
+              {"required": ["tokenFile"]}
+            ]
+          },
+          "not": {
+            "properties": {"hostname": {"pattern": "\\.home\\.arpa$"}},
+            "required": ["hostname"]
+          },
+          "dependentRequired": {
+            "provider": ["hostname", "tunnelID"]
+          }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine"],
+      "properties": {
+        "engine": {"enum": ["sqlite", "postgres"]},
+        "passwordFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"}
+      },
+      "if": {
+        "properties": {"engine": {"const": "sqlite"}},
+        "required": ["engine"]
+      },
+      "then": {
+        "not": {"required": ["passwordFile"]}
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "endpoint", "bucket", "credentialsFile"],
+          "properties": {
+            "provider": {"enum": ["r2", "s3"]},
+            "endpoint": {"type": "string", "pattern": "^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"},
+            "bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
+            "prefix": {"type": "string", "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9/_-]{0,126}[a-zA-Z0-9_-])?$"},
+            "credentialsFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+            "passwordFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"}
+          }
         }
       }
     }

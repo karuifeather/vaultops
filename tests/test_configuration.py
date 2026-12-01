@@ -30,7 +30,18 @@ class InitialConfiguration(unittest.TestCase):
         }
         for item in ({}, {"networking": {}}, {"networking": {"remote": {"enabled": False}}},
                      {"networking": {"privateCIDR": "10.80.0.0/23"}},
-                     {"networking": {"lanAddress": "192.168.40.10"}}):
+                     {"networking": {"lanAddress": "192.168.40.10"}},
+                     {"networking": {"local": {"hostname": "vault.example.com", "requireWanIndependence": True},
+                                     "remote": {"enabled": True, "provider": "cloudflare",
+                                                "hostname": "vault.example.com",
+                                                "tunnelID": "11111111-2222-3333-4444-555555555555",
+                                                "credentialsFile": "/etc/vaultops/cf-tunnel.json"}}},
+                     {"database": {"engine": "postgres", "passwordFile": "/etc/vaultops/db-pw"}},
+                     {"backup": {"remote": {"provider": "r2",
+                                            "endpoint": "https://acct.r2.cloudflarestorage.com",
+                                            "bucket": "vaultops-backups",
+                                            "prefix": "home/prod",
+                                            "credentialsFile": "/etc/vaultops/r2.env"}}}):
             with self.subTest(override=item):
                 self.validator.validate(base | item)
         for item in (
@@ -44,6 +55,10 @@ class InitialConfiguration(unittest.TestCase):
             {"metadata": {"name": "fixture", "password": "fixture"}},
             {"deployment": {"location": "local", "runtime": "kubernetes"}},
             {"networking": {"remote": {"enabled": True}}},
+            {"networking": {"remote": {"enabled": True, "provider": "cloudflare",
+                                       "hostname": "home.home.arpa",
+                                       "tunnelID": "11111111-2222-3333-4444-555555555555",
+                                       "tokenFile": "/etc/vaultops/cf.token"}}},
             {"networking": {"remote": {"enabled": 0}}},
             {"networking": {"remote": {"enabled": "false"}}},
             {"networking": {"privateCIDR": "10.80.0.0/24"}},
@@ -51,6 +66,10 @@ class InitialConfiguration(unittest.TestCase):
             {"networking": {"lanAddress": "8.8.8.8"}},
             {"networking": {"lanAddress": "fd00::1"}},
             {"networking": None},
+            {"database": {"engine": "mysql"}},
+            {"database": {"engine": "sqlite", "passwordFile": "/etc/vaultops/db-pw"}},
+            {"backup": {"remote": {"provider": "r2", "endpoint": "http://insecure.example.com",
+                                   "bucket": "vaultops-backups", "credentialsFile": "/etc/vaultops/r2.env"}}},
             {"unknown": "fixture"},
         ):
             with self.subTest(override=item):

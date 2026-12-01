@@ -57,11 +57,12 @@ func Observe(ctx context.Context, root string, address netip.Addr, hostname stri
 		return result, err
 	}
 	for _, service := range services {
-		if service.Name == VaultService || service.Name == ProxyService {
+		if service.Name == VaultService || service.Name == ProxyService ||
+			service.Name == OriginService || service.Name == DBService || service.Name == TunnelService {
 			result.Services[service.Name] = service
 		}
 	}
-	if vault, ok := result.Services[VaultService]; ok && len(publishedPorts(vault.Publishers)) != 0 {
+	if hasUnsafePorts(result.Services, address) {
 		result.Listener = "unsafe"
 	} else if proxy, ok := result.Services[ProxyService]; ok {
 		published := publishedPorts(proxy.Publishers)
@@ -120,6 +121,29 @@ func Observe(ctx context.Context, root string, address netip.Addr, hostname stri
 		}
 	}
 	return result, nil
+}
+
+func hasUnsafePorts(services map[string]ServiceState, lanAddr netip.Addr) bool {
+	for _, name := range []string{VaultService, DBService, TunnelService} {
+		if svc, ok := services[name]; ok && len(publishedPorts(svc.Publishers)) != 0 {
+			return true
+		}
+	}
+	if orig, ok := services[OriginService]; ok {
+		pub := publishedPorts(orig.Publishers)
+		if len(pub) > 1 {
+			return true
+		}
+		if len(pub) == 1 {
+			p := pub[0]
+			addr, err := netip.ParseAddr(p.URL)
+			if err != nil || !IsPrivateLAN(addr) || addr == lanAddr ||
+				p.PublishedPort != 8444 || p.TargetPort != 8444 || p.Protocol != "tcp" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func publishedPorts(publishers []Publisher) []Publisher {
