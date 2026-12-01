@@ -1,0 +1,108 @@
+name: Release artifacts, SBOM, and signing
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional version label for manual dry-run
+        required: false
+        default: dev
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, scan, SBOM, and sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GO_IMAGE: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Determine release version
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.tag }}"
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/dist" "$RUNNER_TEMP/trivy-cache"
+
+      - name: Verify tests and reproducible multi-arch Go build
+        run: |
+          docker run --rm -i --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -e HOME=/tmp -e GOCACHE=/tmp/go-cache \
+            -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local -e GOPROXY=off \
+            -e VERSION="$RELEASE_VERSION" \
+            -v "$PWD:/src:ro" -w /src -v "$RUNNER_TEMP/dist:/out" \
+            "$GO_IMAGE" sh -es <<'BUILD'
+          go vet ./...
+          go test -race -count=1 ./...
+          for arch in amd64 arm64; do
+            out="/out/vaultops-${VERSION}-linux-${arch}"
+            chk="/tmp/rebuild-${arch}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$out" ./cmd/vaultops
+            GOCACHE="/tmp/cache-${arch}" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$chk" ./cmd/vaultops
+            cmp "$out" "$chk"
+          done
+          BUILD
+
+      - name: Fetch Trivy DB, scan source/binaries, and generate SPDX SBOMs
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" fs --cache-dir /cache --download-db-only
+          docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$PWD:/src:ro" -w /src \
+            -v "$RUNNER_TEMP/trivy-cache:/cache" -v "$RUNNER_TEMP/dist:/out" \
+            "$TRIVY_IMAGE" fs --cache-dir /cache --skip-db-update --offline-scan \
+            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 /src
+          docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/dist:/scan:ro" \
+            -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" rootfs --cache-dir /cache --skip-db-update --offline-scan \
+            --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 /scan
+          docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$PWD:/src:ro" -w /src \
+            -v "$RUNNER_TEMP/trivy-cache:/cache" -v "$RUNNER_TEMP/dist:/out" \
+            "$TRIVY_IMAGE" fs --cache-dir /cache --skip-db-update --offline-scan \
+            --format spdx-json -o "/out/vaultops-${RELEASE_VERSION}-source.spdx.json" /src
+          docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/dist:/scan:ro" \
+            -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" rootfs --cache-dir /cache --skip-db-update --offline-scan \
+            --format spdx-json -o "/scan/vaultops-${RELEASE_VERSION}-binaries.spdx.json" /scan || true
+          (cd "$RUNNER_TEMP/dist" && sha256sum * > SHA256SUMS)
+
+      - uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
+
+      - name: Sign release artifacts with Sigstore Cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for f in "$RUNNER_TEMP/dist"/*; do
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
+          done
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vaultops-release-${{ env.RELEASE_VERSION }}
+          path: ${{ runner.temp }}/dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_VERSION" "$RUNNER_TEMP/dist"/* \
+            --title "VaultOps $RELEASE_VERSION" \
+            --notes-file SUPPORT_MATRIX.md

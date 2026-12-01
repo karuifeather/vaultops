@@ -63,6 +63,23 @@ This creates `vaultops-<name>-backup.service` and `vaultops-<name>-backup.timer`
 (`Persistent=true`, `RandomizedDelaySec=300`) and enables the timer. Do not
 infer a one-hour RPO from installing the timer alone; verify scheduled runs and
 measure recovery point age and clean-host recovery time on target hardware.
+Retention tiers default to 24 hourly, 30 daily, 12 weekly, and 12 monthly
+snapshots and can be customized under `backup.retention` in `config.json`.
+
+## Weekly isolated restore verification
+
+Verify an encrypted recovery point end-to-end inside a temporary isolated stage
+without modifying the live deployment or sending external alerts:
+
+```sh
+sudo vaultops restore-verify --root /srv/vaultops/home
+sudo vaultops restore-verify-schedule --root /srv/vaultops/home --on-calendar weekly
+```
+
+`restore-verify` validates the recovery kit, repository integrity (`--read-data`),
+manifest SHA-256 hashes, configuration, and database integrity, records observed
+RPO and RTO metrics in `state/backup.json`, and updates `vaultops status`
+(`endToEndRestore`).
 
 ## Restore on a replacement host
 
@@ -70,9 +87,10 @@ Copy the protected kit and encrypted repository to independent media or mount
 them on the replacement host. Install the supported Docker, SQLite CLI and
 VaultOps versions. Choose a new staging path and a new, nonexistent deployment
 root. No original host, original VaultOps state directory or original manager
-process is needed to decrypt and stage the recovery point.
+process is needed to inspect, decrypt, and stage the recovery point:
 
 ```sh
+vaultops kit-inspect --kit /mnt/recovery-kits/home-SNAPSHOT
 vaultops restore --kit /mnt/recovery-kits/home-SNAPSHOT \
   --repository /mnt/recovered-repository \
   --stage /srv/vaultops/staged-home

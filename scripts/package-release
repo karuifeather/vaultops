@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+OUT_DIR="${1:-$ROOT_DIR/dist}"
+VERSION="${VERSION:-dev}"
+
+mkdir -p "$OUT_DIR"
+
+build_arch() {
+  local arch="$1"
+  local out="$OUT_DIR/vaultops-${VERSION}-linux-${arch}"
+  local check="$OUT_DIR/.rebuild-vaultops-${arch}"
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
+    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$out" ./cmd/vaultops
+  GOCACHE="$(mktemp -d)" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
+    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$check" ./cmd/vaultops
+  cmp "$out" "$check"
+  rm -f "$check"
+}
+
+cd "$ROOT_DIR"
+build_arch amd64
+build_arch arm64
+
+(
+  cd "$OUT_DIR"
+  sha256sum "vaultops-${VERSION}-linux-amd64" "vaultops-${VERSION}-linux-arm64" > SHA256SUMS
+)
+
+if command -v trivy >/dev/null 2>&1; then
+  TRIVY_ARGS=(--skip-db-update --offline-scan)
+  if [ -n "${TRIVY_CACHE_DIR:-}" ]; then
+    TRIVY_ARGS+=(--cache-dir "$TRIVY_CACHE_DIR")
+  fi
+  trivy fs "${TRIVY_ARGS[@]}" --scanners vuln,secret --exit-code 1 .
+  trivy rootfs "${TRIVY_ARGS[@]}" --scanners vuln,secret --exit-code 1 "$OUT_DIR"
+  trivy fs "${TRIVY_ARGS[@]}" --format spdx-json -o "$OUT_DIR/vaultops-${VERSION}-source.spdx.json" .
+  trivy rootfs "${TRIVY_ARGS[@]}" --format spdx-json -o "$OUT_DIR/vaultops-${VERSION}-binaries.spdx.json" "$OUT_DIR"
+  (
+    cd "$OUT_DIR"
+    sha256sum "vaultops-${VERSION}-linux-amd64" "vaultops-${VERSION}-linux-arm64" \
+      "vaultops-${VERSION}-source.spdx.json" "vaultops-${VERSION}-binaries.spdx.json" > SHA256SUMS
+  )
+fi
+
+if [ "${SIGN_RELEASE:-0}" = "1" ]; then
+  command -v cosign >/dev/null 2>&1 || { echo "cosign is required when SIGN_RELEASE=1" >&2; exit 1; }
+  for asset in \
+    "$OUT_DIR/SHA256SUMS" \
+    "$OUT_DIR/vaultops-${VERSION}-linux-amd64" \
+    "$OUT_DIR/vaultops-${VERSION}-linux-arm64" \
+    "$OUT_DIR/vaultops-${VERSION}-source.spdx.json" \
+    "$OUT_DIR/vaultops-${VERSION}-binaries.spdx.json"; do
+    if [ -f "$asset" ]; then
+      cosign sign-blob --yes --bundle "${asset}.sigstore.json" "$asset"
+    fi
+  done
+fi

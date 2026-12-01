@@ -57,6 +57,19 @@ type BackupOptions struct {
 type BackupResult struct{ SnapshotID, KitPath, RemoteStatus string }
 
 func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err error) {
+	if _, err := deployment.Read(opts.Root); err != nil {
+		return result, fmt.Errorf("cannot read owned deployment: %w", err)
+	}
+	unlock, err := deployment.AcquireLock(opts.Root)
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	return BackupLocked(ctx, opts)
+}
+
+// BackupLocked executes Backup when the caller already holds deployment.AcquireLock(opts.Root).
+func BackupLocked(ctx context.Context, opts BackupOptions) (result BackupResult, err error) {
 	record, err := deployment.Read(opts.Root)
 	if err != nil {
 		return result, fmt.Errorf("cannot read owned deployment: %w", err)
@@ -64,11 +77,6 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 	if record.Phase != "applied" {
 		return result, errors.New("deployment is not applied")
 	}
-	unlock, err := deployment.AcquireLock(opts.Root)
-	if err != nil {
-		return result, err
-	}
-	defer unlock()
 	if opts.PauseLimit <= 0 || opts.PauseLimit > 2*time.Minute {
 		return result, errors.New("write pause limit must be within two minutes")
 	}
@@ -84,7 +92,7 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 		return result, errors.New("configuration differs from the applied deployment")
 	}
 	engine := c.DatabaseEngine()
-	if opts.Remote == nil && c.Backup != nil && c.Backup.Remote != nil {
+	if opts.Remote == nil && c.Backup != nil && c.Backup.Remote != nil && c.EffectiveOutbound().OffsiteBackups {
 		r := c.Backup.Remote
 		opts.Remote = &RemoteTarget{
 			Provider: r.Provider, Endpoint: r.Endpoint, Bucket: r.Bucket,
@@ -157,14 +165,14 @@ func Backup(ctx context.Context, opts BackupOptions) (result BackupResult, err e
 	if err := recordBackup(opts.Root, evidence); err != nil {
 		return result, err
 	}
-	if err := restic.Retain(ctx, opts.Repository, opts.PasswordFile, tag); err != nil {
+	if err := retainLocal(ctx, restic, opts.Repository, opts.PasswordFile, tag, c.EffectiveRetention()); err != nil {
 		evidence.Retention = "failed"
 		_ = recordBackup(opts.Root, evidence)
 		return result, errors.New("backup verified but retention failed")
 	}
 	evidence.Retention = "succeeded"
 	if opts.Remote != nil {
-		if err := syncRemoteBackup(ctx, opts, record, remoteRepo, id, tag); err != nil {
+		if err := syncRemoteBackup(ctx, opts, record, c.EffectiveRetention(), remoteRepo, id, tag); err != nil {
 			evidence.Remote = "failed"
 			result.RemoteStatus = "failed"
 			_ = recordBackup(opts.Root, evidence)
@@ -245,7 +253,14 @@ func capture(ctx context.Context, opts BackupOptions, service Service, name, eng
 	return copyFile(pauseCtx, filepath.Join(opts.Root, "Caddyfile"), filepath.Join(payload, "Caddyfile"))
 }
 
-func syncRemoteBackup(ctx context.Context, opts BackupOptions, record deployment.Record, remoteRepo, id, tag string) error {
+func retainLocal(ctx context.Context, restic Restic, repo, password, tag string, policy config.RetentionPolicy) error {
+	if pr, ok := restic.(PolicyRestic); ok {
+		return pr.RetainWithPolicy(ctx, repo, password, tag, policy)
+	}
+	return restic.Retain(ctx, repo, password, tag)
+}
+
+func syncRemoteBackup(ctx context.Context, opts BackupOptions, record deployment.Record, policyCfg config.RetentionPolicy, remoteRepo, id, tag string) error {
 	if opts.RemoteTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, opts.RemoteTimeout)
@@ -273,6 +288,9 @@ func syncRemoteBackup(ctx context.Context, opts BackupOptions, record deployment
 		}
 		if err := rr.CheckRemote(ctx, remoteRepo, remotePW, opts.Remote.CredentialsFile); err != nil {
 			return err
+		}
+		if pr, ok := rr.(PolicyRemoteRestic); ok {
+			return pr.RetainRemoteWithPolicy(ctx, remoteRepo, remotePW, opts.Remote.CredentialsFile, tag, policyCfg)
 		}
 		return rr.RetainRemote(ctx, remoteRepo, remotePW, opts.Remote.CredentialsFile, tag)
 	})

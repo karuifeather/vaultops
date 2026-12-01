@@ -13,29 +13,40 @@ const cliVersion = "vaultops (local Compose lifecycle CLI; config apiVersion vau
 const topHelp = `VaultOps: self-hosted Vaultwarden lifecycle CLI (local Compose)
 
 Setup & Deployment:
-  init             Create a new private deployment configuration
-  validate         Validate a configuration file without modifying host state
-  plan             Inspect host and preview network/firewall policy (read-only)
-  apply            Apply a saved plan and start isolated local services
+  init                    Create a new private deployment configuration
+  validate                Validate a configuration file without modifying host state
+  plan                    Inspect host and preview network/firewall policy (read-only)
+  apply                   Apply a saved plan and start isolated local services
+  update                  Plan, validate in isolation, and apply pinned updates
+  update-schedule         Install a timer for unattended patch updates (opt-in policy)
+  uninstall               Safely remove owned services/rules while preserving backups
 
 Operations & Diagnostics:
-  status           Show current deployment, network, TLS, and backup state
-  doctor           Run health and safety checks (exit 1 if degraded; --repair)
-  audit            Show recent audited lifecycle and access control events
-  policy-restore   Reapply recorded owned nftables policy after host reboot
+  status                  Show current deployment, network, TLS, and backup state
+  doctor                  Run health and safety checks (exit 1 if degraded; --repair)
+  health-check            Run health/disk/CA checks and record/dispatch notifications
+  health-schedule         Install a systemd timer for periodic local health checks
+  events                  Show recent local sanitized operational events
+  notify-test             Test local event recording and configured notification adapters
+  logs                    Display secret-redacted logs for owned Compose services
+  audit                   Show recent audited lifecycle and access control events
+  policy-restore          Reapply recorded owned nftables policy after host reboot
 
 Remote Access:
-  access           Manage remote ingress, origin fence, and lockdown
+  access                  Manage remote ingress, origin fence, and lockdown
 
 Account Enrollment:
-  enroll           Open a timed signup window for one LAN client IPv4
-  enroll-close     Close any active registration window immediately
+  enroll                  Open a timed signup window for one LAN client IPv4
+  enroll-close            Close any active registration window immediately
 
 Backup & Recovery:
-  backup           Create a verified encrypted Restic snapshot and recovery kit
-  backup-schedule  Install a systemd timer for scheduled encrypted backups
-  restore          Stage and verify a recovery kit onto a clean directory
-  promote          Promote verified staged data into a new deployment root
+  backup                  Create a verified encrypted Restic snapshot and recovery kit
+  backup-schedule         Install a systemd timer for scheduled encrypted backups
+  restore-verify          Run an isolated end-to-end restore verification drill
+  restore-verify-schedule Install a weekly systemd timer for restore verification
+  kit-inspect             Validate and summarize an offline recovery kit
+  restore                 Stage and verify a recovery kit onto a clean directory
+  promote                 Promote verified staged data into a new deployment root
 
 Other:
   help [COMMAND]   Show this help or detailed help for a command

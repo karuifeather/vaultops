@@ -184,6 +184,12 @@ func TestRemotePostgresAndBackupConfigValidation(t *testing.T) {
 		"http s3 endpoint":       strings.Replace(validJSON, "https://acct.r2.cloudflarestorage.com", "http://acct.r2.cloudflarestorage.com", 1),
 		"bad backup prefix":      strings.Replace(validJSON, "home/prod", "home/prod/", 1),
 		"remote props no prov":   `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"networking":{"remote":{"enabled":false,"hostname":"vault.example.com"}}}`,
+		"bad update policy":      `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"updates":{"policy":"always"}}`,
+		"zero retention":         `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"backup":{"retention":{"hourly":0,"daily":0,"weekly":0,"monthly":0}}}`,
+		"bad backup schedule":    `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"backup":{"schedule":"hourly;rm -rf /"}}`,
+		"bad ntfy http url":      `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"notifications":{"ntfy":{"url":"http://ntfy.example.com","topic":"vault"}}}`,
+		"bad smtp email":         `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"notifications":{"smtp":{"host":"mail.example.com","port":587,"from":"invalid","to":"ops@example.com"}}}`,
+		"bad smtp rel pw":        `{"apiVersion":"vaultops.io/v1alpha1","metadata":{"name":"home"},"deployment":{"runtime":"compose","location":"local"},"notifications":{"smtp":{"host":"mail.example.com","port":587,"from":"a@b.c","to":"d@e.f","passwordFile":"rel/pw"}}}`,
 	}
 	for name, body := range invalidCases {
 		t.Run(name, func(t *testing.T) {
@@ -195,5 +201,55 @@ func TestRemotePostgresAndBackupConfigValidation(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+}
+
+func TestManagedPolicyDefaultsAndOverrides(t *testing.T) {
+	def, err := NewLocal("home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := def.EffectiveOutbound()
+	if !out.Updates || !out.OffsiteBackups || out.Notifications || out.Push {
+		t.Fatalf("unexpected default outbound policy: %+v", out)
+	}
+	ret := def.EffectiveRetention()
+	if ret.Hourly != 24 || ret.Daily != 30 || ret.Weekly != 12 || ret.Monthly != 12 {
+		t.Fatalf("unexpected default retention: %+v", ret)
+	}
+	if def.EffectiveBackupSchedule() != "hourly" || def.EffectiveVerificationSchedule() != "weekly" || def.EffectiveUpdatePolicy() != UpdatePolicyApproval {
+		t.Fatalf("unexpected defaults: bkp=%s ver=%s upd=%s", def.EffectiveBackupSchedule(), def.EffectiveVerificationSchedule(), def.EffectiveUpdatePolicy())
+	}
+
+	raw := `{
+		"apiVersion":"vaultops.io/v1alpha1",
+		"metadata":{"name":"home"},
+		"deployment":{"runtime":"compose","location":"local"},
+		"networking":{"outbound":{"updates":false,"offsiteBackups":false,"notifications":true,"push":true}},
+		"backup":{"schedule":"daily","retention":{"hourly":0,"daily":7,"weekly":4,"monthly":3},"verification":{"schedule":"Sun 03:00"}},
+		"updates":{"policy":"unattended-patch"},
+		"notifications":{
+			"ntfy":{"url":"https://ntfy.example.com","topic":"vaultops-alerts","tokenFile":"/etc/vaultops/ntfy.tok"},
+			"smtp":{"host":"smtp.example.com","port":587,"from":"vault@example.com","to":"ops@example.com","username":"vault","passwordFile":"/etc/vaultops/smtp.pw","starttls":true}
+		}
+	}`
+	p := filepath.Join(t.TempDir(), "managed.json")
+	if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Read(p)
+	if err != nil {
+		t.Fatalf("expected valid managed config: %v", err)
+	}
+	out = cfg.EffectiveOutbound()
+	if out.Updates || out.OffsiteBackups || !out.Notifications || !out.Push {
+		t.Fatalf("unexpected outbound overrides: %+v", out)
+	}
+	ret = cfg.EffectiveRetention()
+	if ret.Hourly != 0 || ret.Daily != 7 || ret.Weekly != 4 || ret.Monthly != 3 {
+		t.Fatalf("unexpected retention overrides: %+v", ret)
+	}
+	if cfg.EffectiveBackupSchedule() != "daily" || cfg.EffectiveVerificationSchedule() != "Sun 03:00" || cfg.EffectiveUpdatePolicy() != UpdatePolicyUnattended {
+		t.Fatalf("unexpected policy overrides")
 	}
 }

@@ -242,6 +242,11 @@ docker exec vo-lan-client curl -fsS --max-time 5 --cacert /tmp/root.crt -H "Auth
   https://home.home.arpa/api/sync | grep "$CIPHER_ID" >/dev/null
 pass "clean replacement host restored with new LAN IP and synced synthetic cipher ($PASS checks passed)"
 
+if [ "${RUN_MANAGED_OPS:-1}" = "1" ]; then
+  # shellcheck source=tests/e2e/managed_ops.sh
+  source "$ROOT_DIR/tests/e2e/managed_ops.sh"
+fi
+
 if [ "${RUN_REMOTE_PG:-1}" = "1" ]; then
   # shellcheck source=tests/e2e/remote_postgres.sh
   source "$ROOT_DIR/tests/e2e/remote_postgres.sh"

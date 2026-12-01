@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/networkpolicy"
 )
 
@@ -172,8 +173,16 @@ func (r CommandRemoteRestic) CheckRemote(ctx context.Context, remoteRepo, remote
 }
 
 func (r CommandRemoteRestic) RetainRemote(ctx context.Context, remoteRepo, remotePassword, envFile, tag string) error {
-	return r.run(ctx, "", "", remoteRepo, remotePassword, envFile, "", "forget", "--tag", tag,
-		"--keep-hourly", "24", "--keep-daily", "30", "--keep-weekly", "12", "--keep-monthly", "12")
+	return r.RetainRemoteWithPolicy(ctx, remoteRepo, remotePassword, envFile, tag, config.RetentionPolicy{Hourly: 24, Daily: 30, Weekly: 12, Monthly: 12})
+}
+
+func (r CommandRemoteRestic) RetainRemoteWithPolicy(ctx context.Context, remoteRepo, remotePassword, envFile, tag string, policy config.RetentionPolicy) error {
+	args := append([]string{"forget", "--tag", tag}, RetentionArgs(policy)...)
+	return r.run(ctx, "", "", remoteRepo, remotePassword, envFile, "", args...)
+}
+
+type PolicyRemoteRestic interface {
+	RetainRemoteWithPolicy(ctx context.Context, remoteRepo, remotePassword, envFile, tag string, policy config.RetentionPolicy) error
 }
 
 func (r CommandRemoteRestic) RestoreRemote(ctx context.Context, remoteRepo, remotePassword, envFile, id, target string) error {

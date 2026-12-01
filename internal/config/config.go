@@ -18,12 +18,14 @@ const maxBytes = 1 << 20
 var deploymentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 type Config struct {
-	APIVersion string     `json:"apiVersion"`
-	Metadata   Metadata   `json:"metadata"`
-	Deployment Deployment `json:"deployment"`
-	Networking Networking `json:"networking,omitempty"`
-	Database   *Database  `json:"database,omitempty"`
-	Backup     *Backup    `json:"backup,omitempty"`
+	APIVersion    string         `json:"apiVersion"`
+	Metadata      Metadata       `json:"metadata"`
+	Deployment    Deployment     `json:"deployment"`
+	Networking    Networking     `json:"networking,omitempty"`
+	Database      *Database      `json:"database,omitempty"`
+	Backup        *Backup        `json:"backup,omitempty"`
+	Updates       *Updates       `json:"updates,omitempty"`
+	Notifications *Notifications `json:"notifications,omitempty"`
 }
 
 type Metadata struct {
@@ -37,6 +39,7 @@ type Deployment struct {
 
 type Networking struct {
 	Remote      Remote    `json:"remote,omitempty"`
+	Outbound    *Outbound `json:"outbound,omitempty"`
 	Local       *LocalNet `json:"local,omitempty"`
 	PrivateCIDR *string   `json:"privateCIDR,omitempty"`
 	LANAddress  *string   `json:"lanAddress,omitempty"`
@@ -66,7 +69,10 @@ type Database struct {
 }
 
 type Backup struct {
-	Remote *RemoteBackup `json:"remote,omitempty"`
+	Schedule     string              `json:"schedule,omitempty"`
+	Retention    *Retention          `json:"retention,omitempty"`
+	Verification *BackupVerification `json:"verification,omitempty"`
+	Remote       *RemoteBackup       `json:"remote,omitempty"`
 }
 
 type RemoteBackup struct {

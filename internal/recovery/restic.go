@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"vaultops.local/foundation/internal/config"
 )
 
 var snapshotIDPattern = regexp.MustCompile(`^[a-f0-9]{8,64}$`)
@@ -113,10 +116,39 @@ func (r CommandRestic) Check(ctx context.Context, repo, password string) error {
 }
 
 func (r CommandRestic) Retain(ctx context.Context, repo, password, tag string) error {
+	return r.RetainWithPolicy(ctx, repo, password, tag, config.RetentionPolicy{Hourly: 24, Daily: 30, Weekly: 12, Monthly: 12})
+}
+
+// RetainWithPolicy applies the configured retention tiers via restic forget.
+func (r CommandRestic) RetainWithPolicy(ctx context.Context, repo, password, tag string, policy config.RetentionPolicy) error {
 	// Pruning is separate to avoid destroying the sole recoverable point.
-	_, err := r.run(ctx, repo, password, "", "", "forget", "--tag", tag,
-		"--keep-hourly", "24", "--keep-daily", "30", "--keep-weekly", "12", "--keep-monthly", "12")
+	args := append([]string{"forget", "--tag", tag}, RetentionArgs(policy)...)
+	_, err := r.run(ctx, repo, password, "", "", args...)
 	return err
+}
+
+// PolicyRestic is an optional extension of Restic supporting configurable retention tiers.
+type PolicyRestic interface {
+	RetainWithPolicy(ctx context.Context, repo, password, tag string, policy config.RetentionPolicy) error
+}
+
+// RetentionArgs builds deterministic restic forget flags for the given policy.
+func RetentionArgs(policy config.RetentionPolicy) []string {
+	var args []string
+	for _, tier := range []struct {
+		flag  string
+		count int
+	}{
+		{"--keep-hourly", policy.Hourly},
+		{"--keep-daily", policy.Daily},
+		{"--keep-weekly", policy.Weekly},
+		{"--keep-monthly", policy.Monthly},
+	} {
+		if tier.count > 0 {
+			args = append(args, tier.flag, strconv.Itoa(tier.count))
+		}
+	}
+	return args
 }
 
 func (r CommandRestic) Restore(ctx context.Context, repo, password, id, target string) error {

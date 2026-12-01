@@ -145,7 +145,7 @@ Installation commands and a supported-platform matrix will be published as imple
 
 The CLI creates and validates local configuration and produces a read-only network proposal. Set `networking.lanAddress` to a private IPv4 address assigned to the intended active LAN interface to preview the owned bridge names, HTTPS listener and nftables rules. Current pinned candidate digests enable `apply` under a documented upstream exception for Vaultwarden `1.37.5` ([issue #7927](https://github.com/dani-garcia/vaultwarden/issues/7927) SQLite account-key-rotation bug); production use still requires a fixed upstream release and full host verification.
 
-For the intended local DNS name, Caddy root-certificate trust, native client setup and 1Password import limits, see the [local access guide](LOCAL_ACCESS.md). Complete enrollment, sync, backup and clean-host recovery checks on qualified disposable hardware before using real credentials.
+For the intended local DNS name, Caddy root-certificate trust, native client setup and 1Password import limits, see the [local access guide](LOCAL_ACCESS.md). See [BACKUP & RECOVERY](RECOVERY.md), [UPDATES & OPERATIONS](UPDATES.md), [UNINSTALL](UNINSTALL.md), and the [SUPPORT MATRIX](SUPPORT_MATRIX.md) for current platform support, vulnerability disposition, measured RPO/RTO tracking, and known limitations. Complete enrollment, sync, backup and clean-host recovery checks on qualified disposable hardware before using real credentials.
 
 To understand or contribute to development, start with the project specifications:
 

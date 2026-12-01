@@ -36,7 +36,13 @@ func (c Config) Validate() error {
 	if err := validateDatabase(c.Database); err != nil {
 		return err
 	}
-	return validateBackup(c.Backup)
+	if err := validateBackup(c.Backup); err != nil {
+		return err
+	}
+	if err := validateUpdates(c.Updates); err != nil {
+		return err
+	}
+	return validateNotifications(c.Notifications)
 }
 
 func validateNetworking(n Networking) error {
@@ -124,6 +130,9 @@ func validateDatabase(d *Database) error {
 }
 
 func validateBackup(b *Backup) error {
+	if err := validateBackupPolicy(b); err != nil {
+		return err
+	}
 	if b == nil || b.Remote == nil {
 		return nil
 	}

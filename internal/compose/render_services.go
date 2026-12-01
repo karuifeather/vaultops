@@ -57,6 +57,7 @@ func renderVaultService(b *strings.Builder, opts RenderOptions, dbEngine string,
       app:
         ipv4_address: %s
 `, q(filepath.Join(opts.Root, "data")+":/data"), opts.Policy.VaultApp)
+	renderLogging(b)
 }
 
 func renderPostgresService(b *strings.Builder, opts RenderOptions, q func(string) string) {
@@ -92,6 +93,7 @@ func renderPostgresService(b *strings.Builder, opts RenderOptions, q func(string
 		q(filepath.Join(opts.Root, "postgres")+":/var/lib/postgresql/data"),
 		q(filepath.Join(opts.Root, "secrets", "db-password")+":/run/secrets/db-password:ro"),
 		opts.Policy.DBApp)
+	renderLogging(b)
 }
 
 func renderProxyService(b *strings.Builder, opts RenderOptions, q func(string) string) {
@@ -123,6 +125,7 @@ func renderProxyService(b *strings.Builder, opts RenderOptions, q func(string) s
 		q(filepath.Join(opts.Root, CaddyFile)+":/etc/caddy/Caddyfile:ro"),
 		q(filepath.Join(opts.Root, "caddy-data")+":/data"),
 		opts.Policy.ProxyFront, opts.Policy.ProxyApp)
+	renderLogging(b)
 }
 
 func renderOriginService(b *strings.Builder, opts RenderOptions, q func(string) string) {
@@ -152,6 +155,7 @@ func renderOriginService(b *strings.Builder, opts RenderOptions, q func(string) 
 		q(opts.Policy.RemoteGateway.String()+":8444:8444/tcp"),
 		q(filepath.Join(opts.Root, OriginCaddyFile)+":/etc/caddy/Caddyfile:ro"),
 		opts.Policy.ProxyOrigin, opts.Policy.OriginApp)
+	renderLogging(b)
 }
 
 func renderTunnelService(b *strings.Builder, opts RenderOptions, q func(string) string) {
@@ -184,6 +188,16 @@ func renderTunnelService(b *strings.Builder, opts RenderOptions, q func(string) 
       remote:
         ipv4_address: %s
 `, opts.Policy.TunnelRemote)
+	renderLogging(b)
+}
+
+func renderLogging(b *strings.Builder) {
+	b.WriteString(`    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+`)
 }
 
 func renderNetworksSection(b *strings.Builder, opts RenderOptions, q func(string) string) {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"vaultops.local/foundation/internal/deployment"
+	"vaultops.local/foundation/internal/observability"
 )
 
 const (
@@ -204,12 +205,8 @@ func ReadAudit(root string, limit int) ([]AuditEntry, error) {
 
 // Sanitize strips newlines and redacts potential credential substrings before persistence.
 func Sanitize(msg string) string {
-	msg = strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(msg))
-	msg = secretHint.ReplaceAllString(msg, "$1=[REDACTED]")
-	if len(msg) > 512 {
-		return msg[:512]
-	}
-	return msg
+	_ = secretHint
+	return observability.RedactSingleLine(msg)
 }
 
 func newID(now time.Time) string {

@@ -56,10 +56,26 @@ func dispatch(cmd string, args []string, s streams) (int, bool) {
 		return runPlanStreams(args, s), true
 	case "apply":
 		return runApplyStreams(args, s), true
+	case "update":
+		return runUpdateStreams(args, s), true
+	case "update-schedule":
+		return runUpdateScheduleStreams(args, s), true
+	case "uninstall":
+		return runUninstallStreams(args, s), true
 	case "status":
 		return runStatusStreams(args, s), true
 	case "doctor":
 		return runDoctorStreams(args, s), true
+	case "health-check":
+		return runHealthCheckStreams(args, s), true
+	case "health-schedule":
+		return runHealthScheduleStreams(args, s), true
+	case "events":
+		return runEventsStreams(args, s), true
+	case "notify-test":
+		return runNotifyTestStreams(args, s), true
+	case "logs":
+		return runLogsStreams(args, s), true
 	case "access":
 		return runAccessStreams(args, s), true
 	case "audit":
@@ -74,6 +90,12 @@ func dispatch(cmd string, args []string, s streams) (int, bool) {
 		return runBackupStreams(args, s), true
 	case "backup-schedule":
 		return runBackupScheduleStreams(args, s), true
+	case "restore-verify":
+		return runRestoreVerifyStreams(args, s), true
+	case "restore-verify-schedule":
+		return runRestoreVerifyScheduleStreams(args, s), true
+	case "kit-inspect":
+		return runKitInspectStreams(args, s), true
 	case "restore":
 		return runRestoreStreams(args, s), true
 	case "promote":
