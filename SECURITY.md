@@ -1,6 +1,6 @@
 # Security reporting and support
 
-VaultOps is at M0. There are no supported releases or security update branches.
+VaultOps is in pre-release development. There are no supported releases or security update branches.
 
 Report vulnerabilities only through GitHub Private Vulnerability Reporting
 via GitHub Security Advisories. Never report a vulnerability in a public issue,

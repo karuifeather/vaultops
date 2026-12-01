@@ -143,6 +143,10 @@ Components are selected for actual product requirements. Kubernetes, cloud servi
 
 Installation commands and a supported-platform matrix will be published as implementations pass their release gates. There is no production-ready installation procedure claimed by this README.
 
+The CLI creates and validates local configuration and produces a read-only network proposal. Set `networking.lanAddress` to a private IPv4 address assigned to the intended active LAN interface to preview the owned bridge names, HTTPS listener and nftables rules. Current pinned candidate digests enable `apply` under a documented upstream exception for Vaultwarden `1.37.5` ([issue #7927](https://github.com/dani-garcia/vaultwarden/issues/7927) SQLite account-key-rotation bug); production use still requires a fixed upstream release and full host verification.
+
+For the intended local DNS name, Caddy root-certificate trust, native client setup and 1Password import limits, see the [local access guide](LOCAL_ACCESS.md). Complete enrollment, sync, backup and clean-host recovery checks on qualified disposable hardware before using real credentials.
+
 To understand or contribute to development, start with the project specifications:
 
 | Document | Purpose |
@@ -153,7 +157,7 @@ To understand or contribute to development, start with the project specification
 | [ROADMAP.md](ROADMAP.md) | Implementation milestones and release gates |
 | [CODE_QUALITY.md](CODE_QUALITY.md) | Engineering standards, testing and code quality |
 | [AGENTS.md](AGENTS.md) | Repository instructions for contributors and coding agents |
-| [M0 CI workflow](.github/workflows/foundations.yml) | Checks for the foundation milestone |
+| [Foundation CI workflow](.github/workflows/foundations.yml) | Checks for the foundation milestone |
 
 ## Contributing and security
 

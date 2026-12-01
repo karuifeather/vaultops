@@ -1,4 +1,4 @@
-name: M0 foundations
+name: Foundation checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
           printenv ImageOS ImageVersion
           uname -sr
           docker version
-          mkdir "$RUNNER_TEMP/m0-build" "$RUNNER_TEMP/m0-db" "$RUNNER_TEMP/wheels"
+          mkdir "$RUNNER_TEMP/foundation-build" "$RUNNER_TEMP/foundation-db" "$RUNNER_TEMP/wheels" "$RUNNER_TEMP/e2e-build"
       - name: Fetch locked validator wheels
         run: |
           docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
@@ -69,7 +69,8 @@ jobs:
           docker run --rm -i --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges -e EXPECT_ARCH -e HOME=/tmp -e GOCACHE=/tmp/go-cache \
             -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local -e GOPROXY=off \
-            -v "$PWD:/src:ro" -w /src -v "$RUNNER_TEMP/m0-build:/out" \
+            -v "$PWD:/src:ro" -w /src -v "$RUNNER_TEMP/foundation-build:/out" \
+            -v "$RUNNER_TEMP/e2e-build:/e2e" \
             "$GO_IMAGE" sh -es <<'GO_CHECKS'
           go version
           test "$(go env GOHOSTARCH)" = "$EXPECT_ARCH"
@@ -87,19 +88,21 @@ jobs:
           cmp /out/vaultops /tmp/rebuilt
           /out/vaultops --help
           sha256sum /out/vaultops
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o /e2e/vaultops ./cmd/vaultops
+          sha256sum /e2e/vaultops
           GO_CHECKS
       - name: Fetch current Trivy database and record identity
         run: |
           docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
-            --security-opt=no-new-privileges -v "$RUNNER_TEMP/m0-db:/cache" \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/foundation-db:/cache" \
             "$TRIVY_IMAGE" fs --cache-dir /cache --download-db-only
-          sha256sum "$RUNNER_TEMP/m0-db/db/trivy.db"
-          cat "$RUNNER_TEMP/m0-db/db/metadata.json"
+          sha256sum "$RUNNER_TEMP/foundation-db/db/trivy.db"
+          cat "$RUNNER_TEMP/foundation-db/db/metadata.json"
       - name: Scan source
         run: |
           docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges -v "$PWD:/scan/src:ro" \
-            -v "$RUNNER_TEMP/m0-db:/cache" \
+            -v "$RUNNER_TEMP/foundation-db:/cache" \
             "$TRIVY_IMAGE" fs --cache-dir /cache --skip-db-update --offline-scan \
             --scanners vuln,secret --exit-code 1 --timeout 5m --format template \
             --template '{{range .}}{{range .Vulnerabilities}}{{println .VulnerabilityID .PkgName}}{{end}}{{range .Secrets}}{{println .RuleID}}{{end}}{{end}}' /scan
@@ -109,10 +112,12 @@ jobs:
         run: |
           set -o pipefail
           docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
-            --security-opt=no-new-privileges -v "$RUNNER_TEMP/m0-build:/scan:ro" \
-            -v "$RUNNER_TEMP/m0-db:/cache" "$TRIVY_IMAGE" rootfs /scan \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/foundation-build:/scan:ro" \
+            -v "$RUNNER_TEMP/foundation-db:/cache" "$TRIVY_IMAGE" rootfs /scan \
             --cache-dir /cache --skip-db-update --offline-scan \
             --scanners vuln,secret --exit-code 1 --timeout 5m --format template \
             --template '{{range .}}{{if and (eq .Type "gobinary") (eq .Target "vaultops")}}{{range .Packages}}{{if eq .Name "stdlib"}}{{println "Scanned vaultops stdlib" .Version}}{{end}}{{end}}{{end}}{{range .Vulnerabilities}}{{println .VulnerabilityID .PkgName}}{{end}}{{range .Secrets}}{{println .RuleID}}{{end}}{{end}}' \
-            | tee "$RUNNER_TEMP/m0-binary-scan.log"
-          grep -Eq '^Scanned vaultops stdlib v[0-9]' "$RUNNER_TEMP/m0-binary-scan.log"
+            | tee "$RUNNER_TEMP/foundation-binary-scan.log"
+          grep -Eq '^Scanned vaultops stdlib v[0-9]' "$RUNNER_TEMP/foundation-binary-scan.log"
+      - name: Run isolated target E2E suite
+        run: VAULTOPS_BIN="$RUNNER_TEMP/e2e-build/vaultops" bash tests/e2e/run.sh

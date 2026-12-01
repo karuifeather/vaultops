@@ -1,0 +1,97 @@
+# Backup and clean-host recovery
+
+This workflow uses pinned candidate digests under a documented upstream exception
+for Vaultwarden `1.37.5` (upstream SQLite account-key-rotation issue `#7927`).
+Do not rely on it for real credentials until a fixed upstream release and full
+disposable-host verification pass.
+
+## What a recovery point contains
+
+`backup` stops the owned vault and proxy services, copies the SQLite database,
+all Vaultwarden files, the configuration, Caddyfile and Caddy internal CA state
+to a private staging directory, then restarts the services before encrypting
+the capture with Restic. The write pause is bounded to at most two minutes.
+The app restart is attempted even if capture fails or the operation is
+interrupted. A SQLite integrity check and file SHA-256 manifest precede the
+Restic backup. Restic runs as a pinned, isolated worker with no network, and
+`restic check --read-data` must pass before a recovery kit is published.
+
+The kit contains the configuration, file manifest, snapshot ID, image digests,
+repository locator, and a copy of the Restic password file. It is sensitive:
+protect and copy it outside the managed vault and outside the host's failure
+domain. A same-host repository or kit does not protect against host or disk
+loss. The kit directory and password file must be private. The repository
+must be an initialized local Restic repository outside the deployment root.
+
+## Create a recovery point
+
+On an applied, owned deployment, with a pre-initialized repository, run:
+
+```sh
+vaultops backup --root /srv/vaultops/home \
+  --repository /mnt/independent-backup/restic \
+  --password-file /etc/vaultops/restic-password \
+  --kit-parent /mnt/independent-backup/recovery-kits
+```
+
+The `backup` command uses the recorded deployment ownership and
+`root/config.json`, refusing a changed configuration or unowned data. It
+creates a new kit named for the deployment and snapshot. It keeps 24 hourly,
+30 daily, 12 weekly and 12 monthly points with `restic forget`; pruning is a
+separate, deliberate operation. Retention cannot replace an independent copy.
+The CLI reports a checked encrypted snapshot, not an end-to-end verified
+restore. `status` and `doctor` treat missing, stale or failed backup evidence
+as unknown or degraded.
+
+Install a systemd timer for scheduled capture once the independent repository,
+password file, and kit parent exist on the host:
+
+```sh
+vaultops backup-schedule --root /srv/vaultops/home \
+  --repository /mnt/independent-backup/restic \
+  --password-file /etc/vaultops/restic-password \
+  --kit-parent /mnt/independent-backup/recovery-kits \
+  --on-calendar hourly
+```
+
+This creates `vaultops-<name>-backup.service` and `vaultops-<name>-backup.timer`
+(`Persistent=true`, `RandomizedDelaySec=300`) and enables the timer. Do not
+infer a one-hour RPO from installing the timer alone; verify scheduled runs and
+measure recovery point age and clean-host recovery time on target hardware.
+
+## Restore on a replacement host
+
+Copy the protected kit and encrypted repository to independent media or mount
+them on the replacement host. Install the supported Docker, SQLite CLI and
+VaultOps versions. Choose a new staging path and a new, nonexistent deployment
+root. No original host, original VaultOps state directory or original manager
+process is needed to decrypt and stage the recovery point.
+
+```sh
+vaultops restore --kit /mnt/recovery-kits/home-SNAPSHOT \
+  --repository /mnt/recovered-repository \
+  --stage /srv/vaultops/staged-home
+```
+
+Restore checks the encrypted repository, the exact snapshot ID and manifest,
+all restored file hashes, SQLite integrity and configuration identity. Staging
+does not start a service or replace the source. Inspect the result and assess
+post-snapshot writes before promotion: those writes are absent from this
+recovery point. A corrupt or incomplete point is refused.
+
+```sh
+vaultops promote --stage /srv/vaultops/staged-home \
+  --root /srv/vaultops/recovered-home \
+  --confirm promote-restored-vault
+```
+
+Promotion atomically moves the verified stage into a new root. It refuses an
+existing target, leaving source data intact. Re-run `plan` and `apply` on the
+replacement host: if the replacement host uses a different LAN IP or private
+CIDR, pass a separate `--config` file with the same `metadata.name` and the
+replacement host's networking settings (do not edit the promoted `config.json`
+before `apply`, as `apply` verifies the untouched promoted manifest first and
+then updates `config.json` and `Caddyfile` atomically). Apply recreates the
+local network policy and keeps registration closed. Confirm HTTPS trust and
+native-client sync with synthetic accounts and attachments before considering
+recovery verified. That end-to-end verification has not yet run.
