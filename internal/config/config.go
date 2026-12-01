@@ -48,10 +48,23 @@ type Remote struct {
 }
 
 func NewLocal(name string) (Config, error) {
+	return NewLocalWithNetworking(name, "", "")
+}
+
+// NewLocalWithNetworking returns a validated local Compose config with optional LAN IP and private CIDR.
+func NewLocalWithNetworking(name, lanAddress, privateCIDR string) (Config, error) {
 	c := Config{
 		APIVersion: Version,
 		Metadata:   Metadata{Name: name},
 		Deployment: Deployment{Runtime: "compose", Location: "local"},
+	}
+	if lanAddress != "" {
+		addr := lanAddress
+		c.Networking.LANAddress = &addr
+	}
+	if privateCIDR != "" {
+		cidr := privateCIDR
+		c.Networking.PrivateCIDR = &cidr
 	}
 	return c, c.Validate()
 }

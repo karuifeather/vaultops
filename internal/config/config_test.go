@@ -105,6 +105,12 @@ func TestInitRejectsBadNameWithoutCreatingFile(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("unexpected config after invalid init: %v", err)
 	}
+	if err := WriteInitialWithOptions(filepath.Join(t.TempDir(), "lan.json"), "home", "192.168.40.10", "10.80.0.0/23"); err != nil {
+		t.Fatalf("WriteInitialWithOptions failed: %v", err)
+	}
+	if err := WriteInitialWithOptions(filepath.Join(t.TempDir(), "bad-lan.json"), "home", "8.8.8.8", ""); err == nil {
+		t.Fatal("WriteInitialWithOptions accepted public LAN IP")
+	}
 	if err := WriteInitial(filepath.Join(t.TempDir(), "missing", "vaultops.json"), "home"); err == nil {
 		t.Fatal("WriteInitial succeeded in missing directory")
 	}
