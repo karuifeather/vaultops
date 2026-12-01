@@ -12,58 +12,68 @@ import (
 	"vaultops.local/foundation/internal/preflight"
 )
 
-func runPlan(args []string, out io.Writer) int {
-	return runPlanWithRunner(args, out, commandOutput)
+var planHelp = cmdHelp{
+	summary: "Inspect host resources and preview network/firewall policy (read-only)",
+	usage:   "usage: vaultops plan --config FILE [--out FILE]",
+	example: "vaultops plan --config ./vaultops.json --out /tmp/vaultops-plan.json",
+}
+
+func runPlanStreams(args []string, s streams) int {
+	return runPlanWithStreams(args, s, commandOutput)
 }
 
 func runPlanWithRunner(args []string, out io.Writer, runner preflight.Runner) int {
+	return runPlanWithStreams(args, bothStreams(out), runner)
+}
+
+func runPlanWithStreams(args []string, s streams, runner preflight.Runner) int {
 	flags := flag.NewFlagSet("plan", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "configuration file")
-	outPath := flags.String("out", "", "private plan file")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *path == "" {
-		return write(out, "usage: vaultops plan --config FILE [--out FILE]", 2)
+	outPath := flags.String("out", "", "private plan file to save (0600)")
+	if done, code := parseFlags(flags, args, planHelp, map[string]bool{"config": true}, s); done {
+		return code
+	}
+	if *path == "" {
+		return writeUsageError(s.err, "plan", "missing required flag(s): --config", planHelp.usage)
 	}
 	c, err := config.Read(*path)
 	if err != nil {
-		return write(out, fmt.Sprintf("configuration invalid: %s", err), 1)
+		return write(s.err, fmt.Sprintf("configuration invalid: %s", err), 1)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	record, policy, facts, err := buildPlan(ctx, *path, c, runner)
 	if err != nil {
-		return write(out, fmt.Sprintf("plan blocked: %s", err), 1)
+		return write(s.err, fmt.Sprintf("plan blocked: %s", err), 1)
 	}
-	if code := write(out, fmt.Sprintf("Host: %s, %d CPUs, %d MiB available memory", facts.Platform, facts.CPUs, facts.MemoryAvailableMiB), 0); code != 0 {
-		return code
+	lines := []string{
+		fmt.Sprintf("Host: %s, %d CPUs, %d MiB available memory", facts.Platform, facts.CPUs, facts.MemoryAvailableMiB),
+		fmt.Sprintf("Runtime: Docker %s, Compose %s; config filesystem free: %d MiB", facts.DockerVersion, facts.ComposeVersion, facts.ConfigDiskFreeMiB),
+		fmt.Sprintf("Candidate private CIDR: %s", policy.Spec.Private),
+		fmt.Sprintf("Owned bridges: %s (%s), %s (%s); managed IPv6 disabled", policy.FrontBridge, policy.Front, policy.AppBridge, policy.App),
+		fmt.Sprintf("LAN HTTPS: %s:443 on %s; allowed client range: %s; proxy %s:8443; app %s:%d", policy.Spec.LANAddress, policy.Spec.LANDevice, policy.Spec.LAN, policy.ProxyFront, policy.VaultApp, 8080),
+		"Proposed owned nftables transaction (review on target before apply):",
 	}
-	if code := write(out, fmt.Sprintf("Runtime: Docker %s, Compose %s; config filesystem free: %d MiB", facts.DockerVersion, facts.ComposeVersion, facts.ConfigDiskFreeMiB), 0); code != 0 {
-		return code
+	for _, line := range lines {
+		if code := write(s.out, line, 0); code != 0 {
+			return code
+		}
 	}
-	if code := write(out, fmt.Sprintf("Candidate private CIDR: %s", policy.Spec.Private), 0); code != 0 {
-		return code
-	}
-	if code := write(out, fmt.Sprintf("Owned bridges: %s (%s), %s (%s); managed IPv6 disabled", policy.FrontBridge, policy.Front, policy.AppBridge, policy.App), 0); code != 0 {
-		return code
-	}
-	if code := write(out, fmt.Sprintf("LAN HTTPS: %s:443 on %s; allowed client range: %s; proxy %s:8443; app %s:%d", policy.Spec.LANAddress, policy.Spec.LANDevice, policy.Spec.LAN, policy.ProxyFront, policy.VaultApp, 8080), 0); code != 0 {
-		return code
-	}
-	if code := write(out, "Proposed owned nftables transaction (review on target before apply):", 0); code != 0 {
-		return code
-	}
-	if _, err := io.WriteString(out, policy.Rules()); err != nil {
+	if _, err := io.WriteString(s.out, policy.Rules()); err != nil {
 		return 1
 	}
 	if *outPath != "" {
 		if err := writePlanFile(*outPath, record); err != nil {
-			return write(out, fmt.Sprintf("plan file not saved: %s", err), 1)
+			return write(s.err, fmt.Sprintf("plan file not saved: %s", err), 1)
 		}
-		if code := write(out, fmt.Sprintf("Private plan saved: %s", *outPath), 0); code != 0 {
+		if code := write(s.out, fmt.Sprintf("Private plan saved: %s", *outPath), 0); code != 0 {
+			return code
+		}
+		if code := write(s.out, fmt.Sprintf("Next: apply on the target host as root:\n  vaultops apply --config %s --plan %s --root /srv/vaultops/%s", *path, *outPath, c.Metadata.Name), 0); code != 0 {
 			return code
 		}
 	}
-	return write(out, "Plan ready; apply remains subject to documented Vaultwarden 1.37.5 upstream key-rotation exception (#7927).", 0)
+	return write(s.out, "Plan ready; apply remains subject to documented Vaultwarden 1.37.5 upstream key-rotation exception (#7927).", 0)
 }
 
 func commandOutput(ctx context.Context, args ...string) ([]byte, error) {

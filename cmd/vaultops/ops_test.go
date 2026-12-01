@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/netip"
 	"strings"
 	"testing"
@@ -134,5 +135,43 @@ func TestDoctorRepairBoundedAndRefusesUnsafeState(t *testing.T) {
 	out.Reset()
 	if code := runObservationWith([]string{"--root", root, "--repair"}, &out, true, deps); code != 1 || !strings.Contains(out.String(), "repair skipped") || len(restarted) != 2 {
 		t.Fatalf("unexpected skip result: code=%d out=%s restarted=%v", code, out.String(), restarted)
+	}
+}
+
+func TestStatusAndDoctorJSON(t *testing.T) {
+	root, f := setupObservedRoot(t, "applied")
+	obs := healthyObservation()
+	backupStatus := "verified encrypted snapshot; restore not verified"
+	deps := obsDeps{
+		nft: f.nft,
+		observe: func(context.Context, string, netip.Addr, string, compose.Runner) (compose.Observation, error) {
+			return obs, nil
+		},
+		run:    f.run,
+		backup: func(string) (string, error) { return backupStatus, nil },
+	}
+
+	var out, errBuf bytes.Buffer
+	code := runObservationStreams([]string{"--root", root, "--json"}, streams{out: &out, err: &errBuf}, true, deps)
+	if code != 0 || errBuf.Len() != 0 {
+		t.Fatalf("healthy doctor --json -> code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	var rep statusReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid json: %v (%q)", err, out.String())
+	}
+	if !rep.Healthy || rep.Deployment != "home" || rep.EndToEndRestore != "unverified" || rep.HardwareHA != "unsupported" {
+		t.Fatalf("unexpected statusReport: %+v", rep)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	f.policy = false
+	code = runObservationStreams([]string{"--root", root, "--json"}, streams{out: &out, err: &errBuf}, true, deps)
+	if code != 1 || errBuf.Len() != 0 {
+		t.Fatalf("degraded doctor --json -> code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.Healthy || rep.Policy != "unsafe or unknown" {
+		t.Fatalf("unexpected degraded report: %+v (%v)", rep, err)
 	}
 }

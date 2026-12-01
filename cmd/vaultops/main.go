@@ -1,82 +1,82 @@
-// Command vaultops prepares a local Vaultwarden deployment.
+// Command vaultops prepares and manages a local Vaultwarden deployment.
 package main
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
-
-	"vaultops.local/foundation/internal/config"
 )
 
-const usage = "VaultOps: init --config FILE --name NAME | validate --config FILE | plan --config FILE --out FILE | apply --config FILE --plan FILE --root DIR | status --root DIR | doctor --root DIR [--repair] | enroll --root DIR --client-ip IPv4 [--minutes 1..15] | enroll-close --root DIR | backup --root DIR --repository DIR --password-file FILE --kit-parent DIR | backup-schedule --root DIR --repository DIR --password-file FILE --kit-parent DIR [--on-calendar hourly] | restore --kit DIR --stage NEW_DIR [--repository DIR] | promote --stage DIR --root DIR --confirm promote-restored-vault | policy-restore --root DIR"
-
 func run(args []string, out io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(out, usage, 0)
-	}
+	return runStreams(args, bothStreams(out))
+}
+
+func runStreams(args []string, s streams) int {
 	if len(args) == 0 {
-		return write(out, usage, 2)
+		return write(s.err, topHelp, 2)
 	}
 	switch args[0] {
-	case "init":
-		return runInit(args[1:], out)
-	case "validate":
-		return runValidate(args[1:], out)
-	case "plan":
-		return runPlan(args[1:], out)
-	case "apply":
-		return runApply(args[1:], out)
-	case "status":
-		return runStatus(args[1:], out)
-	case "doctor":
-		return runDoctor(args[1:], out)
-	case "enroll":
-		return runEnroll(args[1:], out)
-	case "enroll-close":
-		return runEnrollClose(args[1:], out)
-	case "policy-restore":
-		return runPolicyRestore(args[1:], out)
-	case "backup":
-		return runBackup(args[1:], out)
-	case "backup-schedule":
-		return runBackupSchedule(args[1:], out)
-	case "restore":
-		return runRestore(args[1:], out)
-	case "promote":
-		return runPromote(args[1:], out)
+	case "--help", "-h":
+		if len(args) > 1 {
+			return write(s.err, topHelp, 2)
+		}
+		return write(s.out, topHelp, 0)
+	case "help":
+		if len(args) == 1 {
+			return write(s.out, topHelp, 0)
+		}
+		if len(args) == 2 {
+			if code, handled := dispatch(args[1], []string{"--help"}, s); handled {
+				return code
+			}
+			_ = write(s.err, fmt.Sprintf("unknown command: %s", args[1]), 2)
+		}
+		return write(s.err, topHelp, 2)
+	case "--version", "version":
+		if len(args) > 1 {
+			return write(s.err, "usage: vaultops version", 2)
+		}
+		return write(s.out, cliVersion, 0)
 	default:
-		return write(out, usage, 2)
+		if code, handled := dispatch(args[0], args[1:], s); handled {
+			return code
+		}
+		_ = write(s.err, fmt.Sprintf("unknown command: %s", args[0]), 2)
+		return write(s.err, topHelp, 2)
 	}
 }
 
-func runInit(args []string, out io.Writer) int {
-	flags := flag.NewFlagSet("init", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	path := flags.String("config", "", "configuration file")
-	name := flags.String("name", "", "deployment name")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *path == "" || *name == "" {
-		return write(out, "usage: vaultops init --config FILE --name NAME", 2)
+func dispatch(cmd string, args []string, s streams) (int, bool) {
+	switch cmd {
+	case "init":
+		return runInit(args, s), true
+	case "validate":
+		return runValidate(args, s), true
+	case "plan":
+		return runPlanStreams(args, s), true
+	case "apply":
+		return runApplyStreams(args, s), true
+	case "status":
+		return runStatusStreams(args, s), true
+	case "doctor":
+		return runDoctorStreams(args, s), true
+	case "enroll":
+		return runEnrollStreams(args, s), true
+	case "enroll-close":
+		return runEnrollCloseStreams(args, s), true
+	case "policy-restore":
+		return runPolicyRestoreStreams(args, s), true
+	case "backup":
+		return runBackupStreams(args, s), true
+	case "backup-schedule":
+		return runBackupScheduleStreams(args, s), true
+	case "restore":
+		return runRestoreStreams(args, s), true
+	case "promote":
+		return runPromoteStreams(args, s), true
+	default:
+		return 0, false
 	}
-	if err := config.WriteInitial(*path, *name); err != nil {
-		return write(out, fmt.Sprintf("init failed: %s", err), 1)
-	}
-	return write(out, "Configuration created. Deployment has not been applied.", 0)
-}
-
-func runValidate(args []string, out io.Writer) int {
-	flags := flag.NewFlagSet("validate", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	path := flags.String("config", "", "configuration file")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *path == "" {
-		return write(out, "usage: vaultops validate --config FILE", 2)
-	}
-	c, err := config.Read(*path)
-	if err != nil {
-		return write(out, fmt.Sprintf("configuration invalid: %s", err), 1)
-	}
-	return write(out, fmt.Sprintf("Configuration valid for %s. Deployment has not been applied.", c.Metadata.Name), 0)
 }
 
 func write(out io.Writer, message string, code int) int {
@@ -87,5 +87,5 @@ func write(out io.Writer, message string, code int) int {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(runStreams(os.Args[1:], streams{out: os.Stdout, err: os.Stderr, in: os.Stdin}))
 }

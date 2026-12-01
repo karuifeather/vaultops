@@ -9,7 +9,12 @@ import (
 
 // WriteInitial creates a private configuration without replacing an existing path.
 func WriteInitial(path, name string) error {
-	c, err := NewLocal(name)
+	return WriteInitialWithOptions(path, name, "", "")
+}
+
+// WriteInitialWithOptions creates a private configuration with optional LAN IP and private CIDR.
+func WriteInitialWithOptions(path, name, lanAddress, privateCIDR string) error {
+	c, err := NewLocalWithNetworking(name, lanAddress, privateCIDR)
 	if err != nil {
 		return err
 	}

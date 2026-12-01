@@ -20,45 +20,67 @@ import (
 )
 
 type applyDeps struct {
-	run     preflight.Runner
-	nft     networkpolicy.Executor
-	boot    func(context.Context, string, string) error
-	checkDB recovery.DatabaseChecker
+	run      preflight.Runner
+	nft      networkpolicy.Executor
+	boot     func(context.Context, string, string) error
+	checkDB  recovery.DatabaseChecker
+	progress io.Writer
 }
 
-func realApplyDeps() applyDeps {
-	return applyDeps{run: commandOutput, nft: nftCommand,
+var applyHelp = cmdHelp{
+	summary: "Apply a saved plan, configure host isolation, and start local services",
+	usage:   "usage: vaultops apply --config FILE --plan FILE --root DIR",
+	example: "sudo vaultops apply --config ./vaultops.json --plan /tmp/vaultops-plan.json --root /srv/vaultops/home",
+}
+
+var policyRestoreHelp = cmdHelp{
+	summary: "Restore and verify recorded owned nftables rules after reboot",
+	usage:   "usage: vaultops policy-restore --root DIR",
+	example: "sudo vaultops policy-restore --root /srv/vaultops/home",
+}
+
+func realApplyDeps(progress io.Writer) applyDeps {
+	return applyDeps{run: commandOutput, nft: nftCommand, progress: progress,
 		boot: func(ctx context.Context, root, name string) error {
 			return installBootUnits(ctx, root, name, commandOutput)
 		}}
 }
 
-func runApply(args []string, out io.Writer) int {
+func stepProgress(w io.Writer, msg string) {
+	if w != nil {
+		_, _ = fmt.Fprintln(w, msg)
+	}
+}
+
+func runApplyStreams(args []string, s streams) int {
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "configuration file")
-	planPath := flags.String("plan", "", "saved plan")
-	root := flags.String("root", "", "deployment root")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *configPath == "" || *planPath == "" || *root == "" {
-		return write(out, "usage: vaultops apply --config FILE --plan FILE --root DIR", 2)
+	planPath := flags.String("plan", "", "saved plan file")
+	root := flags.String("root", "", "deployment root directory")
+	required := map[string]bool{"config": true, "plan": true, "root": true}
+	if done, code := parseFlags(flags, args, applyHelp, required, s); done {
+		return code
+	}
+	if !requireFlags(s, "apply", applyHelp.usage, reqFlag{"config", *configPath}, reqFlag{"plan", *planPath}, reqFlag{"root", *root}) {
+		return 2
 	}
 	images, err := compose.QualifiedImages()
 	if err != nil {
-		return write(out, fmt.Sprintf("apply blocked: %s", err), 1)
+		return write(s.err, fmt.Sprintf("apply blocked: %s", err), 1)
 	}
 	if os.Geteuid() != 0 {
-		return write(out, "apply blocked: root privileges are required for owned host policy", 1)
+		return write(s.err, "apply blocked: root privileges are required for owned host policy (retry with sudo)", 1)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := apply(ctx, *configPath, *planPath, *root, images); err != nil {
-		return write(out, fmt.Sprintf("apply failed: %s", err), 1)
+	if err := applyWith(ctx, *configPath, *planPath, *root, images, realApplyDeps(s.out)); err != nil {
+		return write(s.err, fmt.Sprintf("apply failed: %s", err), 1)
 	}
-	return write(out, "Owned services started; run status and doctor to verify observed health.", 0)
+	return write(s.out, fmt.Sprintf("Owned services started.\nNext: verify deployment health:\n  vaultops status --root %s\n  vaultops doctor --root %s", *root, *root), 0)
 }
 
 func apply(ctx context.Context, configPath, planPath, root string, images compose.Images) error {
-	return applyWith(ctx, configPath, planPath, root, images, realApplyDeps())
+	return applyWith(ctx, configPath, planPath, root, images, realApplyDeps(nil))
 }
 
 func applyWith(ctx context.Context, configPath, planPath, root string, images compose.Images, deps applyDeps) error {
@@ -70,6 +92,7 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err != nil {
 		return err
 	}
+	stepProgress(deps.progress, "[1/4] Verifying plan freshness and preparing deployment root...")
 	if err := freshPlan(ctx, configPath, root, c, plan, deps.run); err != nil {
 		return err
 	}
@@ -139,6 +162,7 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err := writeConfigFile(root, c, restored); err != nil {
 		return err
 	}
+	stepProgress(deps.progress, "[2/4] Creating isolated bridges and installing nftables policy...")
 	created, err := networkpolicy.EnsureBridges(ctx, policy, networkpolicy.Command(deps.run))
 	if err != nil {
 		_ = networkpolicy.RemoveEmptyBridges(ctx, policy, created, networkpolicy.Command(deps.run))
@@ -147,6 +171,7 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err := networkpolicy.Install(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
 		return fmt.Errorf("policy install incomplete; pending state retained for manual reconciliation: %w", err)
 	}
+	stepProgress(deps.progress, "[3/4] Writing stack files and installing systemd boot units...")
 	if err := writeComposeFiles(root, files, restored); err != nil {
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
@@ -156,6 +181,7 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err := networkpolicy.Verify(ctx, policy, deployment.PolicyDir(root), deps.nft); err != nil {
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
+	stepProgress(deps.progress, "[4/4] Verifying policy and starting isolated containers...")
 	if err := compose.Start(ctx, root, compose.Runner(deps.run)); err != nil {
 		return rollbackApply(ctx, root, policy, created, err, deps)
 	}
@@ -222,19 +248,21 @@ func nftCommand(ctx context.Context, input []byte, args ...string) ([]byte, erro
 	return commandInput(ctx, input, args...)
 }
 
-func runPolicyRestore(args []string, out io.Writer) int {
+func runPolicyRestoreStreams(args []string, s streams) int {
 	flags := flag.NewFlagSet("policy-restore", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	root := flags.String("root", "", "deployment root")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *root == "" {
-		return write(out, "usage: vaultops policy-restore --root DIR", 2)
+	if done, code := parseFlags(flags, args, policyRestoreHelp, map[string]bool{"root": true}, s); done {
+		return code
+	}
+	if *root == "" {
+		return writeUsageError(s.err, "policy-restore", "missing required flag(s): --root", policyRestoreHelp.usage)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := policyRestoreWith(ctx, *root, realApplyDeps()); err != nil {
-		return write(out, fmt.Sprintf("policy restore blocked: %s", err), 1)
+	if err := policyRestoreWith(ctx, *root, realApplyDeps(nil)); err != nil {
+		return write(s.err, fmt.Sprintf("policy restore blocked: %s", err), 1)
 	}
-	return write(out, "Recorded owned network policy restored and verified.", 0)
+	return write(s.out, "Recorded owned network policy restored and verified.", 0)
 }
 
 func policyRestoreWith(ctx context.Context, root string, deps applyDeps) error {
