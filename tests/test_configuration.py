@@ -1,4 +1,4 @@
-"""Check the draft contract without adding a config parser to the M0 CLI."""
+"""Check the local schema contract alongside the Go parser tests."""
 import json
 import unittest
 from pathlib import Path
@@ -8,12 +8,12 @@ from jsonschema import Draft202012Validator
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas/v1alpha1.json"
 
 
-class DraftConfiguration(unittest.TestCase):
+class InitialConfiguration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         schema = json.loads(SCHEMA.read_text())
         if schema["$schema"] != Draft202012Validator.META_SCHEMA["$id"]:
-            raise ValueError("the M0 contract requires JSON Schema draft 2020-12")
+            raise ValueError("the config contract requires JSON Schema draft 2020-12")
         Draft202012Validator.check_schema(schema)
         cls.validator = Draft202012Validator(schema)
 
@@ -28,18 +28,29 @@ class DraftConfiguration(unittest.TestCase):
             "metadata": {"name": "fixture"},
             "deployment": {"location": "local", "runtime": "compose"},
         }
-        for item in ({}, {"networking": {}}, {"networking": {"remote": {"enabled": False}}}):
+        for item in ({}, {"networking": {}}, {"networking": {"remote": {"enabled": False}}},
+                     {"networking": {"privateCIDR": "10.80.0.0/23"}},
+                     {"networking": {"lanAddress": "192.168.40.10"}}):
             with self.subTest(override=item):
                 self.validator.validate(base | item)
         for item in (
             {"apiVersion": "unsupported"},
             {"metadata": {}},
             {"metadata": {"name": ""}},
+            {"metadata": {"name": "Home"}},
+            {"metadata": {"name": "home-"}},
+            {"metadata": {"name": "a" * 41}},
+            {"metadata": None},
             {"metadata": {"name": "fixture", "password": "fixture"}},
             {"deployment": {"location": "local", "runtime": "kubernetes"}},
             {"networking": {"remote": {"enabled": True}}},
             {"networking": {"remote": {"enabled": 0}}},
             {"networking": {"remote": {"enabled": "false"}}},
+            {"networking": {"privateCIDR": "10.80.0.0/24"}},
+            {"networking": {"privateCIDR": ""}},
+            {"networking": {"lanAddress": "8.8.8.8"}},
+            {"networking": {"lanAddress": "fd00::1"}},
+            {"networking": None},
             {"unknown": "fixture"},
         ):
             with self.subTest(override=item):
