@@ -24,6 +24,16 @@
       "properties": {
         "privateCIDR": {"type": "string", "pattern": "^[0-9.]+/23$"},
         "lanAddress": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
+        "outbound": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "updates": {"type": "boolean", "default": true},
+            "offsiteBackups": {"type": "boolean", "default": true},
+            "notifications": {"type": "boolean", "default": false},
+            "push": {"type": "boolean", "default": false}
+          }
+        },
         "local": {
           "type": "object",
           "additionalProperties": false,
@@ -88,6 +98,24 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "schedule": {"type": "string", "pattern": "^[a-zA-Z0-9:*_,./ -]{1,64}$"},
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hourly": {"type": "integer", "minimum": 0, "maximum": 8760},
+            "daily": {"type": "integer", "minimum": 0, "maximum": 3650},
+            "weekly": {"type": "integer", "minimum": 0, "maximum": 520},
+            "monthly": {"type": "integer", "minimum": 0, "maximum": 240}
+          }
+        },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schedule": {"type": "string", "pattern": "^[a-zA-Z0-9:*_,./ -]{1,64}$"}
+          }
+        },
         "remote": {
           "type": "object",
           "additionalProperties": false,
@@ -99,6 +127,43 @@
             "prefix": {"type": "string", "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9/_-]{0,126}[a-zA-Z0-9_-])?$"},
             "credentialsFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
             "passwordFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"}
+          }
+        }
+      }
+    },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "policy": {"enum": ["approval-required", "manual", "unattended-patch"], "default": "approval-required"}
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ntfy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "topic"],
+          "properties": {
+            "url": {"type": "string", "pattern": "^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/.*)?$"},
+            "topic": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"},
+            "tokenFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"}
+          }
+        },
+        "smtp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["host", "port", "from", "to"],
+          "properties": {
+            "host": {"type": "string", "pattern": "^[a-zA-Z0-9.-]+$"},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "from": {"type": "string", "pattern": "^[^\\s@\\x00\\r\\n]+@[^\\s@\\x00\\r\\n]+$"},
+            "to": {"type": "string", "pattern": "^[^\\s@\\x00\\r\\n]+@[^\\s@\\x00\\r\\n]+$"},
+            "username": {"type": "string", "pattern": "^[^\\s\\x00\\r\\n]{1,128}$"},
+            "passwordFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+            "starttls": {"type": "boolean", "default": true}
           }
         }
       }

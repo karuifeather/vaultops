@@ -86,6 +86,7 @@ func runRestoreStreams(args []string, s streams) int {
 		return 2
 	}
 	stepProgress(s.out, "Restoring snapshot from Restic repository and verifying manifest/database integrity...")
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	if err := recovery.Restore(ctx, recovery.RestoreOptions{
@@ -94,7 +95,12 @@ func runRestoreStreams(args []string, s streams) int {
 	}); err != nil {
 		return write(s.err, fmt.Sprintf("restore failed: %s", err), 1)
 	}
-	return write(s.out, fmt.Sprintf("Restore staged and integrity checked in %s. The restored data is not serving.\nNext: inspect staged files, then promote:\n  vaultops promote --stage %s --root /srv/vaultops/restored --confirm promote-restored-vault", *stage, *stage), 0)
+	elapsed := time.Since(started).Milliseconds()
+	rpoText := ""
+	if summary, sErr := recovery.InspectKit(*kit); sErr == nil {
+		rpoText = fmt.Sprintf(" (measured rpo=%ds, stage rto=%dms)", summary.AgeSeconds, elapsed)
+	}
+	return write(s.out, fmt.Sprintf("Restore staged and integrity checked in %s%s. The restored data is not serving.\nNext: inspect staged files, then promote:\n  vaultops promote --stage %s --root /srv/vaultops/restored --confirm promote-restored-vault", *stage, rpoText, *stage), 0)
 }
 
 func runPromoteStreams(args []string, s streams) int {

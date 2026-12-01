@@ -17,11 +17,12 @@ import (
 )
 
 type obsDeps struct {
-	nft       networkpolicy.Executor
-	observe   func(context.Context, string, netip.Addr, string, compose.Runner) (compose.Observation, error)
-	run       compose.Runner
-	remediate func(context.Context, string, string, compose.Runner) error
-	backup    func(string) (string, error)
+	nft          networkpolicy.Executor
+	observe      func(context.Context, string, netip.Addr, string, compose.Runner) (compose.Observation, error)
+	run          compose.Runner
+	remediate    func(context.Context, string, string, compose.Runner) error
+	backup       func(string) (string, error)
+	backupDetail func(string) (recovery.BackupStatusDetail, error)
 }
 
 type statusReport struct {
@@ -39,6 +40,8 @@ type statusReport struct {
 	LocalCA         string                          `json:"localCA"`
 	Backup          string                          `json:"backup"`
 	EndToEndRestore string                          `json:"endToEndRestore"`
+	MeasuredRPO     *int64                          `json:"measuredRPOSeconds,omitempty"`
+	LastRestoreRTO  *int64                          `json:"lastRestoreDurationMS,omitempty"`
 	HardwareHA      string                          `json:"hardwareHA"`
 }
 
@@ -56,11 +59,12 @@ var doctorHelp = cmdHelp{
 
 func realObsDeps() obsDeps {
 	return obsDeps{
-		nft:       nftCommand,
-		observe:   compose.Observe,
-		run:       compose.CommandOutput,
-		remediate: compose.Remediate,
-		backup:    recovery.Observe,
+		nft:          nftCommand,
+		observe:      compose.Observe,
+		run:          compose.CommandOutput,
+		remediate:    compose.Remediate,
+		backup:       recovery.Observe,
+		backupDetail: recovery.ObserveDetail,
 	}
 }
 
@@ -112,7 +116,8 @@ func runObservationStreams(args []string, s streams, diagnose bool, deps obsDeps
 	if err != nil {
 		return write(s.err, fmt.Sprintf("service observation unavailable: %s; policy: %s", err, policyState), 1)
 	}
-	backup, backupErr := deps.backup(*root)
+	detail, backupErr := observeBackupDetail(*root, deps)
+	backup := detail.SnapshotStatus
 	if backupErr != nil {
 		backup = "unknown"
 	}
@@ -123,13 +128,14 @@ func runObservationStreams(args []string, s streams, diagnose bool, deps obsDeps
 	}
 	dbHealthy := dbEngine != "postgres" || running(observed.Services, compose.DBService)
 	backupOK := backupErr == nil && (backup == recovery.StatusVerifiedSnapshot || backup == recovery.StatusVerifiedLocalRemote)
+	restoreOK := detail.EndToEndRestore != "failed"
 	healthy := record.Phase == "applied" && policyState == "verified" && observed.Listener == "verified" &&
 		observed.HTTPS == "verified" && observed.DNS == "verified" && observed.Data == "present" &&
-		observed.CA == "present" && backupOK && dbHealthy && remoteHealthy &&
+		observed.CA == "present" && backupOK && restoreOK && dbHealthy && remoteHealthy &&
 		running(observed.Services, compose.VaultService) && running(observed.Services, compose.ProxyService)
 
 	if *jsonOut && !repair {
-		if code := writeStatusJSON(s.out, record, dbEngine, remoteRec, observed, policyState, backup, healthy); code != 0 {
+		if code := writeStatusJSON(s.out, record, dbEngine, remoteRec, observed, policyState, detail, healthy); code != 0 {
 			return code
 		}
 		if diagnose && !healthy {
@@ -137,7 +143,7 @@ func runObservationStreams(args []string, s streams, diagnose bool, deps obsDeps
 		}
 		return 0
 	}
-	if code := writeStatusText(s.out, record, dbEngine, remoteRec, observed, policyState, backup); code != 0 {
+	if code := writeStatusText(s.out, record, dbEngine, remoteRec, observed, policyState, detail); code != 0 {
 		return code
 	}
 	if repair {
@@ -176,13 +182,26 @@ func observeRemoteState(ctx context.Context, root string, policy networkpolicy.P
 	}
 }
 
-func writeStatusJSON(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState, backup string, healthy bool) int {
+func observeBackupDetail(root string, deps obsDeps) (recovery.BackupStatusDetail, error) {
+	if deps.backupDetail != nil {
+		return deps.backupDetail(root)
+	}
+	status, err := deps.backup(root)
+	return recovery.BackupStatusDetail{SnapshotStatus: status, EndToEndRestore: "unverified"}, err
+}
+
+func writeStatusJSON(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState string, detail recovery.BackupStatusDetail, healthy bool) int {
 	report := statusReport{
 		Deployment: record.Name, Phase: record.Phase, DatabaseEngine: dbEngine, Healthy: healthy,
 		Services: observed.Services, Policy: policyState, Remote: remote,
 		LANListener: observed.Listener, HTTPS: observed.HTTPS, DNS: observed.DNS,
-		Storage: observed.Data, LocalCA: observed.CA, Backup: backup,
-		EndToEndRestore: "unverified", HardwareHA: "unsupported",
+		Storage: observed.Data, LocalCA: observed.CA, Backup: detail.SnapshotStatus,
+		EndToEndRestore: detail.EndToEndRestore, HardwareHA: "unsupported",
+	}
+	if detail.RestoreVerifiedAt != nil {
+		rpo, rto := detail.MeasuredRPOSeconds, detail.LastRestoreDurationMS
+		report.MeasuredRPO = &rpo
+		report.LastRestoreRTO = &rto
 	}
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -191,7 +210,7 @@ func writeStatusJSON(out io.Writer, record deployment.Record, dbEngine string, r
 	return write(out, string(encoded), 0)
 }
 
-func writeStatusText(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState, backup string) int {
+func writeStatusText(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState string, detail recovery.BackupStatusDetail) int {
 	if code := write(out, fmt.Sprintf("Deployment %s: %s (db: %s)", record.Name, record.Phase, dbEngine), 0); code != 0 {
 		return code
 	}
@@ -225,7 +244,7 @@ func writeStatusText(out io.Writer, record deployment.Record, dbEngine string, r
 		policyState, observed.Listener, observed.HTTPS, observed.DNS, observed.Data, observed.CA), 0); code != 0 {
 		return code
 	}
-	return write(out, "backup: "+backup+"; end-to-end restore: unverified; hardware HA: unsupported", 0)
+	return write(out, fmt.Sprintf("backup: %s; end-to-end restore: %s; hardware HA: unsupported", detail.SnapshotStatus, detail.EndToEndRestore), 0)
 }
 
 func attemptRepair(ctx context.Context, root string, record deployment.Record, policyState string, observed compose.Observation, deps obsDeps, s streams) int {

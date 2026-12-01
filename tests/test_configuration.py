@@ -37,11 +37,20 @@ class InitialConfiguration(unittest.TestCase):
                                                 "tunnelID": "11111111-2222-3333-4444-555555555555",
                                                 "credentialsFile": "/etc/vaultops/cf-tunnel.json"}}},
                      {"database": {"engine": "postgres", "passwordFile": "/etc/vaultops/db-pw"}},
-                     {"backup": {"remote": {"provider": "r2",
+                     {"backup": {"schedule": "hourly",
+                                 "retention": {"hourly": 12, "daily": 14, "weekly": 4, "monthly": 6},
+                                 "verification": {"schedule": "weekly"},
+                                 "remote": {"provider": "r2",
                                             "endpoint": "https://acct.r2.cloudflarestorage.com",
                                             "bucket": "vaultops-backups",
                                             "prefix": "home/prod",
-                                            "credentialsFile": "/etc/vaultops/r2.env"}}}):
+                                            "credentialsFile": "/etc/vaultops/r2.env"}}},
+                     {"networking": {"outbound": {"updates": True, "offsiteBackups": False,
+                                                  "notifications": True, "push": False}},
+                      "updates": {"policy": "unattended-patch"},
+                      "notifications": {"ntfy": {"url": "https://ntfy.example.com",
+                                                 "topic": "vaultops-alerts",
+                                                 "tokenFile": "/etc/vaultops/ntfy.tok"}}}):
             with self.subTest(override=item):
                 self.validator.validate(base | item)
         for item in (
@@ -70,6 +79,8 @@ class InitialConfiguration(unittest.TestCase):
             {"database": {"engine": "sqlite", "passwordFile": "/etc/vaultops/db-pw"}},
             {"backup": {"remote": {"provider": "r2", "endpoint": "http://insecure.example.com",
                                    "bucket": "vaultops-backups", "credentialsFile": "/etc/vaultops/r2.env"}}},
+            {"updates": {"policy": "auto"}},
+            {"notifications": {"ntfy": {"url": "http://ntfy.example.com", "topic": "vault"}}},
             {"unknown": "fixture"},
         ):
             with self.subTest(override=item):
