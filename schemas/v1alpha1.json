@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "VaultOps local deployment configuration (M0 draft subset)",
+  "title": "VaultOps local deployment configuration",
   "type": "object",
   "additionalProperties": false,
   "required": ["apiVersion", "metadata", "deployment"],
@@ -10,7 +10,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["name"],
-      "properties": {"name": {"type": "string", "minLength": 1}}
+      "properties": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"}}
     },
     "deployment": {
       "type": "object",
@@ -22,6 +22,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "privateCIDR": {"type": "string", "pattern": "^[0-9.]+/23$"},
+        "lanAddress": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
         "remote": {
           "type": "object",
           "additionalProperties": false,

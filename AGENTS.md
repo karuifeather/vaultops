@@ -12,6 +12,8 @@ These five documents are the canonical project baseline. Read the relevant secti
 
 If documents conflict, surface the conflict and request maintainer resolution rather than silently picking a new architecture. This file is a short entry point, not a replacement for the canonical documents.
 
+Milestone work records (`M*.md`) are local development notes under ignored `docs/`. Do not commit or link them from tracked files. Keep milestone labels out of source, tests, schemas, CI, comments and CLI output; use capability descriptions there instead.
+
 ## Non-negotiable product constraints
 
 - Build a real self-hosted Vaultwarden lifecycle platform, not certification labs, generic cloud management or technology demos.
