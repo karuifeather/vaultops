@@ -95,11 +95,24 @@ jobs:
             "$TRIVY_IMAGE" fs --cache-dir /cache --download-db-only
           sha256sum "$RUNNER_TEMP/m0-db/db/trivy.db"
           cat "$RUNNER_TEMP/m0-db/db/metadata.json"
-      - name: Scan source and native binary
+      - name: Scan source
         run: |
           docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges -v "$PWD:/scan/src:ro" \
-            -v "$RUNNER_TEMP/m0-build:/scan/bin:ro" -v "$RUNNER_TEMP/m0-db:/cache" \
+            -v "$RUNNER_TEMP/m0-db:/cache" \
             "$TRIVY_IMAGE" fs --cache-dir /cache --skip-db-update --offline-scan \
             --scanners vuln,secret --exit-code 1 --timeout 5m --format template \
             --template '{{range .}}{{range .Vulnerabilities}}{{println .VulnerabilityID .PkgName}}{{end}}{{range .Secrets}}{{println .RuleID}}{{end}}{{end}}' /scan
+
+      - name: Scan native Go binary and verify coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          docker run --rm --network=none --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges -v "$RUNNER_TEMP/m0-build:/scan:ro" \
+            -v "$RUNNER_TEMP/m0-db:/cache" "$TRIVY_IMAGE" rootfs /scan \
+            --cache-dir /cache --skip-db-update --offline-scan \
+            --scanners vuln,secret --exit-code 1 --timeout 5m --format template \
+            --template '{{range .}}{{if and (eq .Type "gobinary") (eq .Target "vaultops")}}{{range .Packages}}{{if eq .Name "stdlib"}}{{println "Scanned vaultops stdlib" .Version}}{{end}}{{end}}{{end}}{{range .Vulnerabilities}}{{println .VulnerabilityID .PkgName}}{{end}}{{range .Secrets}}{{println .RuleID}}{{end}}{{end}}' \
+            | tee "$RUNNER_TEMP/m0-binary-scan.log"
+          grep -Eq '^Scanned vaultops stdlib v[0-9]' "$RUNNER_TEMP/m0-binary-scan.log"
