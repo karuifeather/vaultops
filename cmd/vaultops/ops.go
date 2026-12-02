@@ -97,6 +97,13 @@ func runObservationStreams(args []string, s streams, diagnose bool, deps obsDeps
 	if *root == "" {
 		return writeUsageError(s.err, command, "missing required flag(s): --root", meta.usage)
 	}
+	if !repair {
+		mctx, mcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer mcancel()
+		if handled, code := tryMultihostObservation(mctx, *root, diagnose, *jsonOut, s); handled {
+			return code
+		}
+	}
 	record, err := deployment.Read(*root)
 	if err != nil {
 		return write(s.err, fmt.Sprintf("deployment state unavailable: %s", err), 1)

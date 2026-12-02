@@ -86,8 +86,11 @@ jobs:
           go build -mod=readonly -trimpath -o /out/vaultops ./cmd/vaultops
           GOCACHE=/tmp/rebuild go build -mod=readonly -trimpath -o /tmp/rebuilt ./cmd/vaultops
           cmp /out/vaultops /tmp/rebuilt
+          go build -mod=readonly -trimpath -o /out/vaultops-agent ./cmd/agent
+          GOCACHE=/tmp/rebuild-agent go build -mod=readonly -trimpath -o /tmp/rebuilt-agent ./cmd/agent
+          cmp /out/vaultops-agent /tmp/rebuilt-agent
           /out/vaultops --help
-          sha256sum /out/vaultops
+          sha256sum /out/vaultops /out/vaultops-agent
           CGO_ENABLED=0 go build -mod=readonly -trimpath -o /e2e/vaultops ./cmd/vaultops
           sha256sum /e2e/vaultops
           GO_CHECKS

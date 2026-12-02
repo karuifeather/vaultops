@@ -9,14 +9,18 @@ mkdir -p "$OUT_DIR"
 
 build_arch() {
   local arch="$1"
-  local out="$OUT_DIR/vaultops-${VERSION}-linux-${arch}"
-  local check="$OUT_DIR/.rebuild-vaultops-${arch}"
-  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
-    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$out" ./cmd/vaultops
-  GOCACHE="$(mktemp -d)" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
-    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$check" ./cmd/vaultops
-  cmp "$out" "$check"
-  rm -f "$check"
+  for spec in "vaultops:./cmd/vaultops" "vaultops-agent:./cmd/agent"; do
+    local bin="${spec%%:*}"
+    local pkg="${spec#*:}"
+    local out="$OUT_DIR/${bin}-${VERSION}-linux-${arch}"
+    local check="$OUT_DIR/.rebuild-${bin}-${arch}"
+    CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
+      go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$out" "$pkg"
+    GOCACHE="$(mktemp -d)" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOPROXY=off \
+      go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o "$check" "$pkg"
+    cmp "$out" "$check"
+    rm -f "$check"
+  done
 }
 
 cd "$ROOT_DIR"
@@ -25,7 +29,8 @@ build_arch arm64
 
 (
   cd "$OUT_DIR"
-  sha256sum "vaultops-${VERSION}-linux-amd64" "vaultops-${VERSION}-linux-arm64" > SHA256SUMS
+  sha256sum "vaultops-${VERSION}-linux-amd64" "vaultops-${VERSION}-linux-arm64" \
+    "vaultops-agent-${VERSION}-linux-amd64" "vaultops-agent-${VERSION}-linux-arm64" > SHA256SUMS
 )
 
 if command -v trivy >/dev/null 2>&1; then
@@ -40,6 +45,7 @@ if command -v trivy >/dev/null 2>&1; then
   (
     cd "$OUT_DIR"
     sha256sum "vaultops-${VERSION}-linux-amd64" "vaultops-${VERSION}-linux-arm64" \
+      "vaultops-agent-${VERSION}-linux-amd64" "vaultops-agent-${VERSION}-linux-arm64" \
       "vaultops-${VERSION}-source.spdx.json" "vaultops-${VERSION}-binaries.spdx.json" > SHA256SUMS
   )
 fi

@@ -18,12 +18,98 @@
       "required": ["runtime", "location"],
       "properties": {"runtime": {"const": "compose"}, "location": {"const": "local"}}
     },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "address"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+              "address": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
+              "local": {"type": "boolean"},
+              "arch": {"enum": ["amd64", "arm64"]},
+              "reserveCPUCores": {"type": "integer", "minimum": 0, "maximum": 256},
+              "reserveMemoryMiB": {"type": "integer", "minimum": 0, "maximum": 4194304},
+              "reserveDiskMiB": {"type": "integer", "minimum": 0, "maximum": 1073741824},
+              "storageClass": {"enum": ["nvme", "ssd", "hdd", "sdcard", "unknown"]},
+              "wiredNetwork": {"type": "boolean"},
+              "alwaysOn": {"type": "boolean"},
+              "vlanAddress": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
+              "vlanInterface": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,15}$"},
+              "failureDomain": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "power": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"},
+                  "network": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"},
+                  "rack": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"},
+                  "site": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"}
+                }
+              },
+              "ssh": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["user", "keyFile", "knownHostsFile", "hostKeyFingerprint"],
+                "properties": {
+                  "user": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
+                  "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+                  "keyFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+                  "knownHostsFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+                  "hostKeyFingerprint": {"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/=]{43,64}$"}
+                }
+              },
+              "agent": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["endpoint", "caFile", "certFile", "keyFile"],
+                "properties": {
+                  "endpoint": {"type": "string", "pattern": "^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"},
+                  "caFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+                  "certFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"},
+                  "keyFile": {"type": "string", "pattern": "^/[^\\x00\\r\\n]+$"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vault": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+        "db": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+        "proxy": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+        "remote": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+        "backup": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"},
+        "monitoring": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$"}
+      }
+    },
     "networking": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "privateCIDR": {"type": "string", "pattern": "^[0-9.]+/23$"},
         "lanAddress": {"type": "string", "pattern": "^(10\\.[0-9]+|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9]+\\.[0-9]+$"},
+        "multihost": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "transport": {"enum": ["wireguard", "byo-vlan"]},
+            "overlayCIDR": {"type": "string", "pattern": "^[0-9.]+/24$"},
+            "listenPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "vlanInterface": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,15}$"},
+            "vlanCIDR": {"type": "string", "pattern": "^[0-9.]+/(1[6-9]|2[0-9])$"}
+          }
+        },
         "outbound": {
           "type": "object",
           "additionalProperties": false,

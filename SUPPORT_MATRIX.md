@@ -12,6 +12,7 @@ VaultOps is currently a candidate release under qualification. **Do not label th
 | Database Engines | SQLite (single-host local), PostgreSQL 17 (single-host private) | Synthetic sync, dump/integrity checks, clean-host restore |
 | Remote Ingress | Cloudflare Tunnel (`cloudflared`), fail-closed origin fence | Ingress validation, WS cutoff, lockdown tests |
 | Backup Targets | Local encrypted Restic, Cloudflare R2 / S3-compatible | Local Restic check/restore tests; R2 egress fence tests |
+| Multi-Host Compose | Mixed Linux `amd64`/`arm64` over pinned SSH or scoped mTLS `vaultops-agent` + WireGuard / BYO-VLAN | Unit/integration tests; isolated multi-node DinD E2E (`tests/e2e/multihost.sh`) |
 
 ## Pinned Component Catalog & Vulnerability Review
 
@@ -35,8 +36,8 @@ VaultOps is currently a candidate release under qualification. **Do not label th
 
 ## Known Limitations & Unverified Paths
 
-1. **Single-host scope:** Single-host Compose provides process supervision (`systemd` + `doctor --repair`) and encrypted recovery, not physical hardware HA (`hardwareHA: unsupported`).
-2. **Deferred live external verification:** Live Cloudflare Tunnel edge, live R2/S3 object storage, live `ntfy`/SMTP delivery, and physical-device Bitwarden client smoke checks have not been executed against live external accounts in CI.
+1. **Single-host and multi-host Compose scope:** Single-host Compose provides process supervision (`systemd` + `doctor --repair`) and encrypted recovery; multi-host Compose distributes eligible roles across explicit nodes without aggregating memory (`aggregateMemoryClaimed: false`) or providing automatic hardware HA (`hardwareHA: unsupported`).
+2. **Deferred live external verification:** Live Cloudflare Tunnel edge, live R2/S3 object storage, live `ntfy`/SMTP delivery, physical-device Bitwarden client smoke checks, and physical Raspberry Pi + laptop multi-host hardware measurements remain unverified against live physical/cloud endpoints here.
 3. **Vaultwarden `1.37.5` SQLite key rotation:** Documented upstream exception (`#7927`); use PostgreSQL if key rotation is required before a fixed upstream image is qualified.
 4. **Tag-triggered Cosign signing & ARM64 DinD rerun:** Cosign OIDC release signing runs on `v*` tag pushes via [the release workflow](.github/workflows/release.yml); local DinD E2E passed (`23/23` checks) on Linux `amd64`, while native `arm64` DinD E2E runs in GitHub Actions.
 

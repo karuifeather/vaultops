@@ -35,6 +35,10 @@ Operations & Diagnostics:
 Remote Access:
   access                  Manage remote ingress, origin fence, and lockdown
 
+Multi-Host Inventory & Placement:
+  node                    Discover, enroll, inspect, drain, remove, or revoke nodes
+  placement               Compute and explain capacity-aware service placement
+
 Account Enrollment:
   enroll                  Open a timed signup window for one LAN client IPv4
   enroll-close            Close any active registration window immediately

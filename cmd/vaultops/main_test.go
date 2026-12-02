@@ -78,6 +78,7 @@ func TestValidationDoesNotEchoUnknownKey(t *testing.T) {
 func TestSubcommandHelpVersionAndStreams(t *testing.T) {
 	commands := []string{
 		"init", "validate", "plan", "apply", "status", "doctor", "access", "audit",
+		"node", "placement",
 		"enroll", "enroll-close", "policy-restore", "backup", "backup-schedule", "restore", "promote",
 	}
 	for _, cmd := range commands {
@@ -87,7 +88,7 @@ func TestSubcommandHelpVersionAndStreams(t *testing.T) {
 			if code != 0 || errBuf.Len() != 0 || !strings.Contains(out.String(), "Usage:") {
 				t.Errorf("%v -> code=%d stdout=%q stderr=%q", args, code, out.String(), errBuf.String())
 			}
-			if cmd != "access" && !strings.Contains(out.String(), "Flags:") {
+			if cmd != "access" && cmd != "node" && cmd != "placement" && !strings.Contains(out.String(), "Flags:") {
 				t.Errorf("%v -> missing Flags: in %q", args, out.String())
 			}
 		}
