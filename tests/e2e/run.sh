@@ -251,3 +251,8 @@ if [ "${RUN_REMOTE_PG:-1}" = "1" ]; then
   # shellcheck source=tests/e2e/remote_postgres.sh
   source "$ROOT_DIR/tests/e2e/remote_postgres.sh"
 fi
+
+if [ "${RUN_MULTIHOST:-1}" = "1" ]; then
+  # shellcheck source=tests/e2e/multihost.sh
+  source "$ROOT_DIR/tests/e2e/multihost.sh"
+fi

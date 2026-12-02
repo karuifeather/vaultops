@@ -21,6 +21,8 @@ type Config struct {
 	APIVersion    string         `json:"apiVersion"`
 	Metadata      Metadata       `json:"metadata"`
 	Deployment    Deployment     `json:"deployment"`
+	Inventory     *Inventory     `json:"inventory,omitempty"`
+	Placement     *Placement     `json:"placement,omitempty"`
 	Networking    Networking     `json:"networking,omitempty"`
 	Database      *Database      `json:"database,omitempty"`
 	Backup        *Backup        `json:"backup,omitempty"`
@@ -38,11 +40,12 @@ type Deployment struct {
 }
 
 type Networking struct {
-	Remote      Remote    `json:"remote,omitempty"`
-	Outbound    *Outbound `json:"outbound,omitempty"`
-	Local       *LocalNet `json:"local,omitempty"`
-	PrivateCIDR *string   `json:"privateCIDR,omitempty"`
-	LANAddress  *string   `json:"lanAddress,omitempty"`
+	Remote      Remote        `json:"remote,omitempty"`
+	Outbound    *Outbound     `json:"outbound,omitempty"`
+	Local       *LocalNet     `json:"local,omitempty"`
+	Multihost   *MultihostNet `json:"multihost,omitempty"`
+	PrivateCIDR *string       `json:"privateCIDR,omitempty"`
+	LANAddress  *string       `json:"lanAddress,omitempty"`
 }
 
 type LocalNet struct {

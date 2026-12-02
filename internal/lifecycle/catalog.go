@@ -24,9 +24,10 @@ var (
 
 // Component identifies one pinned container artifact and its schema generation.
 type Component struct {
-	Image            string `json:"image"`
-	Version          string `json:"version"`
-	SchemaGeneration int    `json:"schemaGeneration"`
+	Image            string   `json:"image"`
+	Version          string   `json:"version"`
+	SchemaGeneration int      `json:"schemaGeneration"`
+	Architectures    []string `json:"architectures,omitempty"`
 }
 
 // Catalog defines the pinned component set and compatibility metadata for a release.
@@ -63,26 +64,31 @@ func DefaultCatalog() Catalog {
 			Image:            imgs.Vaultwarden,
 			Version:          "1.37.5",
 			SchemaGeneration: 1,
+			Architectures:    []string{"amd64", "arm64"},
 		},
 		Caddy: Component{
 			Image:            imgs.Caddy,
 			Version:          "2.11.9",
 			SchemaGeneration: 1,
+			Architectures:    []string{"amd64", "arm64"},
 		},
 		Restic: Component{
 			Image:            imgs.Restic,
 			Version:          "0.20.0",
 			SchemaGeneration: 1,
+			Architectures:    []string{"amd64", "arm64"},
 		},
 		Postgres: Component{
 			Image:            imgs.Postgres,
 			Version:          "17.12.0",
 			SchemaGeneration: 17,
+			Architectures:    []string{"amd64", "arm64"},
 		},
 		Cloudflared: Component{
 			Image:            imgs.Cloudflared,
 			Version:          "2026.11.2",
 			SchemaGeneration: 1,
+			Architectures:    []string{"amd64", "arm64"},
 		},
 	}
 }
@@ -107,8 +113,31 @@ func (c Catalog) Validate() error {
 		if comp.SchemaGeneration < 1 {
 			return fmt.Errorf("catalog %s schemaGeneration must be >= 1", name)
 		}
+		for _, a := range comp.Architectures {
+			if a != "amd64" && a != "arm64" {
+				return fmt.Errorf("catalog %s architecture %q is unsupported", name, a)
+			}
+		}
 	}
 	return nil
+}
+
+// ComponentArches returns supported Linux architectures per VaultOps placement role.
+func (c Catalog) ComponentArches() map[string][]string {
+	orDefault := func(arches []string) []string {
+		if len(arches) > 0 {
+			return arches
+		}
+		return []string{"amd64", "arm64"}
+	}
+	return map[string][]string{
+		"vault":      orDefault(c.Vaultwarden.Architectures),
+		"db":         orDefault(c.Postgres.Architectures),
+		"proxy":      orDefault(c.Caddy.Architectures),
+		"remote":     orDefault(c.Cloudflared.Architectures),
+		"backup":     orDefault(c.Restic.Architectures),
+		"monitoring": {"amd64", "arm64"},
+	}
 }
 
 func (c Catalog) Images() compose.Images {

@@ -30,7 +30,13 @@ func (c Config) Validate() error {
 	if c.Deployment.Runtime != "compose" || c.Deployment.Location != "local" {
 		return errors.New("configuration supports only local Compose deployment")
 	}
-	if err := validateNetworking(c.Networking); err != nil {
+	if err := validateInventory(c.Inventory); err != nil {
+		return err
+	}
+	if err := validatePlacement(c.Placement, c.Inventory, c.DatabaseEngine()); err != nil {
+		return err
+	}
+	if err := validateNetworking(c.Networking, c.Inventory); err != nil {
 		return err
 	}
 	if err := validateDatabase(c.Database); err != nil {
@@ -45,13 +51,16 @@ func (c Config) Validate() error {
 	return validateNotifications(c.Notifications)
 }
 
-func validateNetworking(n Networking) error {
+func validateNetworking(n Networking, inv *Inventory) error {
 	if n.Local != nil && n.Local.Hostname != "" {
 		if !validHostname(n.Local.Hostname) {
 			return errors.New("networking.local.hostname must be a valid DNS hostname")
 		}
 	}
 	if err := validateRemote(n.Remote, n.Local); err != nil {
+		return err
+	}
+	if err := validateMultihost(n.Multihost, inv); err != nil {
 		return err
 	}
 	if n.PrivateCIDR != nil {

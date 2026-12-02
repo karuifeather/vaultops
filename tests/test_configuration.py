@@ -50,7 +50,16 @@ class InitialConfiguration(unittest.TestCase):
                       "updates": {"policy": "unattended-patch"},
                       "notifications": {"ntfy": {"url": "https://ntfy.example.com",
                                                  "topic": "vaultops-alerts",
-                                                 "tokenFile": "/etc/vaultops/ntfy.tok"}}}):
+                                                 "tokenFile": "/etc/vaultops/ntfy.tok"}}},
+                     {"inventory": {"nodes": [{"id": "laptop", "address": "192.168.1.10", "local": True, "arch": "amd64",
+                                               "reserveMemoryMiB": 2048, "storageClass": "nvme", "wiredNetwork": True,
+                                               "failureDomain": {"power": "ups-a", "network": "sw1"}},
+                                              {"id": "pi", "address": "192.168.1.11", "arch": "arm64", "reserveMemoryMiB": 512,
+                                               "ssh": {"user": "vaultops", "port": 22, "keyFile": "/etc/vaultops/id",
+                                                       "knownHostsFile": "/etc/vaultops/known_hosts",
+                                                       "hostKeyFingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}]},
+                      "placement": {"vault": "laptop", "db": "laptop", "backup": "pi"},
+                      "networking": {"multihost": {"transport": "wireguard", "overlayCIDR": "10.82.0.0/24"}}}):
             with self.subTest(override=item):
                 self.validator.validate(base | item)
         for item in (
@@ -81,6 +90,9 @@ class InitialConfiguration(unittest.TestCase):
                                    "bucket": "vaultops-backups", "credentialsFile": "/etc/vaultops/r2.env"}}},
             {"updates": {"policy": "auto"}},
             {"notifications": {"ntfy": {"url": "http://ntfy.example.com", "topic": "vault"}}},
+            {"inventory": {"nodes": [{"id": "n1", "address": "8.8.8.8"}]}},
+            {"inventory": {"nodes": [{"id": "n1", "address": "192.168.1.10", "arch": "armv7l"}]}},
+            {"networking": {"multihost": {"transport": "wireguard", "overlayCIDR": "10.82.0.0/23"}}},
             {"unknown": "fixture"},
         ):
             with self.subTest(override=item):

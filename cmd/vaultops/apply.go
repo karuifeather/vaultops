@@ -89,6 +89,9 @@ func applyWith(ctx context.Context, configPath, planPath, root string, images co
 	if err != nil {
 		return err
 	}
+	if c.IsMultihost() {
+		return applyMultihostWith(ctx, planPath, root, c, streams{out: deps.progress})
+	}
 	plan, err := readPlanFile(planPath)
 	if err != nil {
 		return err

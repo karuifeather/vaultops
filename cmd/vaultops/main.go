@@ -100,6 +100,18 @@ func dispatch(cmd string, args []string, s streams) (int, bool) {
 		return runRestoreStreams(args, s), true
 	case "promote":
 		return runPromoteStreams(args, s), true
+	case "node":
+		return runNodeStreams(args, s), true
+	case "placement":
+		return runPlacementStreams(args, s), true
+	case "node-probe":
+		return runNodeProbeStreams(args, s), true
+	case "node-apply":
+		return runNodeApplyStreams(args, s), true
+	case "node-health":
+		return runNodeHealthStreams(args, s), true
+	case "node-cleanup":
+		return runNodeCleanupStreams(args, s), true
 	default:
 		return 0, false
 	}

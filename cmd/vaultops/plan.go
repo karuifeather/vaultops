@@ -29,6 +29,8 @@ func runPlanWithRunner(args []string, out io.Writer, runner preflight.Runner) in
 func runPlanWithStreams(args []string, s streams, runner preflight.Runner) int {
 	flags := flag.NewFlagSet("plan", flag.ContinueOnError)
 	path := flags.String("config", "", "configuration file")
+	root := flags.String("root", "", "deployment root (required for multi-host enrolled inventory)")
+	catalogPath := flags.String("catalog", "", "optional pinned image catalog JSON")
 	outPath := flags.String("out", "", "private plan file to save (0600)")
 	if done, code := parseFlags(flags, args, planHelp, map[string]bool{"config": true}, s); done {
 		return code
@@ -42,6 +44,9 @@ func runPlanWithStreams(args []string, s streams, runner preflight.Runner) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if c.IsMultihost() {
+		return runMultihostPlanOutput(ctx, *root, *catalogPath, *outPath, c, runner, s)
+	}
 	record, policy, facts, err := buildPlan(ctx, *path, c, runner)
 	if err != nil {
 		return write(s.err, fmt.Sprintf("plan blocked: %s", err), 1)
