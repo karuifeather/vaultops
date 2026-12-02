@@ -1,0 +1,109 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VaultOps Management API",
+    "version": "1.0.0",
+    "description": "Optional authenticated local management API sharing the VaultOps operation engine with the CLI."
+  },
+  "security": [{ "bearerAuth": [] }, { "cookieAuth": [], "csrfHeader": [] }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" },
+      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "vaultops_session" },
+      "csrfHeader": { "type": "apiKey", "in": "header", "name": "X-CSRF-Token" }
+    }
+  },
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": { "summary": "Authenticate operator and establish cookie session + CSRF token", "security": [] }
+    },
+    "/api/v1/auth/logout": {
+      "post": { "summary": "Invalidate active operator session" }
+    },
+    "/api/v1/auth/session": {
+      "get": { "summary": "Return current authenticated user, role, and CSRF token" }
+    },
+    "/api/v1/status": {
+      "get": { "summary": "Observe deployment, service, network, TLS, remote, and backup status" }
+    },
+    "/api/v1/doctor": {
+      "get": { "summary": "Run health, disk, CA, and safety checks" },
+      "post": { "summary": "Attempt bounded service repair when degraded (operator+)" }
+    },
+    "/api/v1/operation": {
+      "get": { "summary": "Read current durable operation state" }
+    },
+    "/api/v1/access": {
+      "get": { "summary": "Read durable remote access, origin fence, and lockdown state" }
+    },
+    "/api/v1/access/enable": {
+      "post": { "summary": "Enable configured remote ingress behind verified origin fence (operator+)" }
+    },
+    "/api/v1/access/disable": {
+      "post": { "summary": "Close origin fence, cut remote streams, and stop connector (operator+)" }
+    },
+    "/api/v1/access/lockdown": {
+      "post": { "summary": "Activate emergency remote lockdown (operator+)" }
+    },
+    "/api/v1/access/unlock": {
+      "post": { "summary": "Clear emergency lockdown with explicit confirmation token (admin)" }
+    },
+    "/api/v1/backup/status": {
+      "get": { "summary": "Read backup and restore verification status" }
+    },
+    "/api/v1/backup/run": {
+      "post": { "summary": "Create encrypted Restic snapshot and recovery kit (operator+)" }
+    },
+    "/api/v1/backup/restore-verify": {
+      "post": { "summary": "Run isolated clean-host restore verification drill (operator+)" }
+    },
+    "/api/v1/backup/kit-inspect": {
+      "post": { "summary": "Validate and summarize an offline recovery kit (viewer+)" }
+    },
+    "/api/v1/updates/plan": {
+      "post": { "summary": "Inspect pinned update compatibility without mutating state (viewer+)" }
+    },
+    "/api/v1/updates/apply": {
+      "post": { "summary": "Create pre-update backup, validate candidate, and apply update (operator+)" }
+    },
+    "/api/v1/events": {
+      "get": { "summary": "List recent sanitized operational events (viewer+)" }
+    },
+    "/api/v1/audit": {
+      "get": { "summary": "List recent audited lifecycle and access events (viewer+)" }
+    },
+    "/api/v1/logs": {
+      "get": { "summary": "Read secret-redacted Compose logs for allowlisted services (viewer+)" }
+    },
+    "/api/v1/nodes": {
+      "get": { "summary": "List enrolled inventory nodes, capacity, and failure domains (viewer+)" }
+    },
+    "/api/v1/nodes/discover": {
+      "post": { "summary": "Opt-in reachability and SSH host-key probe for explicit private IPv4 targets (operator+)" }
+    },
+    "/api/v1/nodes/token": {
+      "post": { "summary": "Issue single-use expiring enrollment token for a node (admin)" }
+    },
+    "/api/v1/nodes/drain": {
+      "post": { "summary": "Safely drain eligible workloads from a node (operator+)" }
+    },
+    "/api/v1/placement/recommend": {
+      "get": { "summary": "Compute explainable multi-host placement recommendation (viewer+)" }
+    },
+    "/api/v1/users": {
+      "get": { "summary": "List API user accounts without password hashes (admin)" }
+    },
+    "/api/v1/client-setup": {
+      "get": { "summary": "Read non-secret Bitwarden client URL, LAN IP, CA fingerprint, and enrollment state (viewer+)" }
+    },
+    "/api/v1/client-setup/ca.crt": {
+      "get": { "summary": "Download Caddy public root CA certificate (viewer+)" }
+    },
+    "/api/v1/enroll/open": {
+      "post": { "summary": "Open a bounded 1-15 minute Bitwarden signup window for one LAN IPv4 (operator+)" }
+    },
+    "/api/v1/enroll/close": {
+      "post": { "summary": "Close any active Bitwarden signup window immediately (operator+)" }
+    }
+  }
+}

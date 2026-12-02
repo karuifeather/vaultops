@@ -112,6 +112,8 @@ func dispatch(cmd string, args []string, s streams) (int, bool) {
 		return runNodeHealthStreams(args, s), true
 	case "node-cleanup":
 		return runNodeCleanupStreams(args, s), true
+	case "api":
+		return runAPIStreams(args, s), true
 	default:
 		return 0, false
 	}

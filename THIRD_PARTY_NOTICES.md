@@ -15,6 +15,7 @@ disclaimers, notices and applicable source-access materials with each release.
 | Mermaid CLI and contributors | MIT-licensed CI renderer. [Project license](https://github.com/mermaid-js/mermaid-cli/blob/master/LICENSE). | Its upstream image includes Chromium and system libraries with separate terms. The renderer is outside VaultOps distribution. |
 | Docker Official Images for Go and Python | CI build environments. [Go image](https://github.com/docker-library/golang), [Python image](https://github.com/docker-library/python). | Debian packages, compilers and utilities retain individual licenses. CI pulls the images directly. Reassess bundled notices if distributing these images. |
 | Trivy, Aqua Security and contributors | CI scanner. [Source and Apache-2.0 license](https://github.com/aquasecurity/trivy/tree/v0.76.2) | Runs separately from the CLI. Its image remains upstream and carries additional component licenses. |
+| React, TypeScript, Vite, ESLint, Prettier, Vitest | Optional local dashboard build and test dependencies ([manifest](dashboard/package.json), [lockfile](dashboard/package-lock.json)). | MIT / Apache-2.0 / BSD-style ecosystem dependencies isolated to `dashboard/` and absent from `vaultops` Go binaries. |
 
 For dependency changes inventory direct and transitive components at exact
 versions, identify how each is used and distributed, inspect upstream license

@@ -13,6 +13,7 @@ VaultOps is currently a candidate release under qualification. **Do not label th
 | Remote Ingress | Cloudflare Tunnel (`cloudflared`), fail-closed origin fence | Ingress validation, WS cutoff, lockdown tests |
 | Backup Targets | Local encrypted Restic, Cloudflare R2 / S3-compatible | Local Restic check/restore tests; R2 egress fence tests |
 | Multi-Host Compose | Mixed Linux `amd64`/`arm64` over pinned SSH or scoped mTLS `vaultops-agent` + WireGuard / BYO-VLAN | Unit/integration tests; isolated multi-node DinD E2E (`tests/e2e/multihost.sh`) |
+| Management API & UI (Optional) | Authenticated Go REST/OpenAPI server (`vaultops api`) + React/TypeScript dashboard scoped to Compose operations | Unit/security tests (RBAC, CSRF/Origin, lock conflicts, redaction), Vitest + Vite build |
 
 ## Pinned Component Catalog & Vulnerability Review
 

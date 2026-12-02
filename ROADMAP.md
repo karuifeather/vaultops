@@ -17,9 +17,10 @@ No certification labs. Use disposable synthetic environments for automated tests
 | M2 — Remote controls and PostgreSQL | Cloudflare adapter, origin fence, lockdown, PostgreSQL, R2-compatible backup | Closure under provider failure and reboot; native clients; consistent restore |
 | M3 — Managed operations | Controlled updates, scheduled verify, recovery UX, auditing and notifications | Full P0 reliability/security gate; candidate initial supported release |
 | M4 — Resource expansion | Secure multi-host inventory/enrollment, mixed architecture, placement, safe removal | Old laptop + ARM64 node(s), qualified redistribution and cross-host restore |
+| M7a — Core Management API & UI (ahead of M5) | Optional OpenAPI management API and React/TypeScript dashboard scoped to M1–M4 capabilities | Authn/authz/RBAC, CSRF/session, shared engine parity, no privileged socket, optional disable |
 | M5 — Kubernetes | Helm, existing cluster, optional K3s/kubeadm, CNPG, native policies and storage | Qualified mixed-node deployment; storage/recovery/upgrade tests |
 | M6 — Cloud and portability | OpenTofu/Ansible, VPS/cloud, hybrid, migration, budget planner, private networking | Tested provider combinations, no WAN dependency in local-first plans |
-| M7 — Advanced operation and security | Optional dashboard/API, GitOps, metrics, policy/runtime security, temporal access | Authz/security tests, ownership separation, resource footprint qualification |
+| M7b — Advanced operation and security | Kubernetes/cloud UI extensions, GitOps, metrics, policy/runtime security, temporal access | Authz/security tests, ownership separation, resource footprint qualification |
 | M8 — Resilience and stable release | Qualified HA, independent failure domains, PITR, offline options, alternate-site recovery | Published fault matrix, measured RPO/RTO, external review as feasible, v1.0 readiness |
 
 The order is deliberate, not a waterfall. Small compatible improvements may land earlier after approval and dependency gates. No later milestone may weaken a previously passed baseline. P2 features may remain clearly experimental until validated; if not delivered, update the release scope explicitly rather than imply they exist.
@@ -68,11 +69,17 @@ Deliver: OpenTofu/Ansible provider modules incrementally (existing VPS, selected
 
 Exit: local-only and cloud-only both support essential operations; hybrid local data plane remains available when WAN is cut if requested. Provision/destroy only owned resources with approval; cloud budget shown as estimate; restore on clean alternate provider with original infra unavailable. No data destruction before source preserved and migration validated. Each added provider requires docs/tests and support ownership. Verify cloud and hybrid isolation, no remote-off bypass through site links, address conflict handling, and preservation of unrelated resources.
 
-### M7 — Advanced UX, monitoring and security
+### M7a — Core management API and local dashboard (M1–M4 scope)
 
-Deliver: optional management API/dashboard (React/TypeScript, shared operation engine), authentication/authorization, local/private default, progress and audit; Prometheus/Alertmanager/Grafana integration; GitOps ownership model; optional Kyverno, Falco, stronger host/container controls; temporary remote leases; multiple independent deployments. No mandatory dashboard or external telemetry. Do not deploy expensive security tools to insufficient hardware.
+Deliver: optional authenticated management API (OpenAPI REST, Go stdlib) and React/TypeScript dashboard calling the shared `internal/management` operation engine, scoped strictly to already-implemented M1–M4 capabilities: deployment status/doctor, remote access fence/lockdown/unlock, encrypted backup/restore-verify/kit-inspect, update plan/apply, sanitized logs/events/audit, and multi-host inventory/placement/drain. Local/private bind by default, explicit RBAC (`viewer`, `operator`, `admin`), CSRF/session protection, and zero host secrets or Docker socket exposure.
 
-Exit: authorization, CSRF, session, secret redaction and negative-path tests; dashboard has no raw Docker socket or cluster-admin token; API and CLI enforce same constraints. Expiration survives restart and clock/lease uncertainty; lockdown dominates schedules. Measure optional resource costs and validate against supported topology. User can disable optional stack without compromising core operations.
+Exit: authorization matrix, CSRF/Origin, session, unknown-field, operation-lock conflict, secret redaction, and negative-path tests; dashboard has no raw Docker socket or host secrets; API and CLI enforce the same constraints; user can disable optional API/dashboard without compromising core CLI or LAN vault operations.
+
+### M7b — Advanced UX, monitoring and security (post-M5/M6 extensions)
+
+Deliver: extend the management API and dashboard for M5 Kubernetes and M6 cloud/hybrid workflows; Prometheus/Alertmanager/Grafana integration; GitOps ownership model; optional Kyverno, Falco, stronger host/container controls; temporary remote leases; multiple independent deployments. No mandatory dashboard or external telemetry. Do not deploy expensive security tools to insufficient hardware.
+
+Exit: Kubernetes/cloud UI authz and GitOps ownership-separation tests; expiration survives restart and clock/lease uncertainty; lockdown dominates schedules; measure optional resource costs and validate against supported topology. User can disable optional stack without compromising core operations.
 
 ### M8 — HA, advanced recovery and stable release
 
@@ -92,7 +99,7 @@ Exit: test physical node loss, disk loss, network partition, stale leader, forme
 | Remote path cutoff | Existing sessions closed; managed routes inaccessible; LAN stays healthy | M2+ |
 | Cloud API unavailable | Origin fence still closes; verification states accurate | M2+ |
 | Reboot during remote transition | Default closed until desired policy safely reconciled | M2+ |
-| Active remote lease expiry | Remote closed even after restart/clock uncertainty; lockdown dominant | M7+ |
+| Active remote lease expiry | Remote closed even after restart/clock uncertainty; lockdown dominant | M7b+ |
 | Client compatibility | iOS/iPadOS, Android, desktop and extension workflows on supported versions; manual evidence if device automation unavailable | M1+ |
 | SQLite/PostgreSQL restore | Consistent synthetic items and attachments; integrity and version checks | M2+ |
 | Update/schema failure | No blind downgrade, recovery plan available, explicit data-loss decision | M3+ |
@@ -103,7 +110,7 @@ Exit: test physical node loss, disk loss, network partition, stale leader, forme
 | Cloud/hybrid networking | Private VPC/subnets or qualified BYO; scoped encrypted site links; remote fence cannot be bypassed | M6+ |
 | Kubernetes security | RBAC, CNI enforcement, pod policies, private DB and admin | M5+ |
 | Cloud migration/recovery | Source retained, costs disclosed, target restore and access verified | M6+ |
-| Management API | Authn/authz, CSRF/session, operation conflict, no privileged socket | M7+ |
+| Management API | Authn/authz, CSRF/session, operation conflict, no privileged socket | M7a+ |
 | HA partition/failover | Never dual writers; safe promotion and former leader fencing | M8+ |
 | PITR | DB and file recovery alignment or explicit DB-only limitation | M8+ |
 | Air-gap | No WAN dependencies; local CA, offline artifacts and recovery | M8+ |

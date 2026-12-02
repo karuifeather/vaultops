@@ -9,6 +9,9 @@ import (
 
 const lockFile = "op.lock"
 
+// ErrOperationInProgress indicates an exclusive deployment lock is already held.
+var ErrOperationInProgress = errors.New("another VaultOps operation is already in progress for this deployment")
+
 // AcquireLock takes a non-blocking exclusive advisory lock for a deployment
 // root so concurrent lifecycle, enrollment, repair, or backup commands cannot
 // mutate the same deployment simultaneously.
@@ -37,7 +40,7 @@ func AcquireLock(root string) (func(), error) {
 	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return nil, errors.New("another VaultOps operation is already in progress for this deployment")
+			return nil, ErrOperationInProgress
 		}
 		return nil, err
 	}
