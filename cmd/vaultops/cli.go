@@ -35,6 +35,9 @@ Operations & Diagnostics:
 Remote Access:
   access                  Manage remote ingress, origin fence, and lockdown
 
+Optional Management API & Dashboard:
+  api                     Start optional management API / UI and manage operators
+
 Multi-Host Inventory & Placement:
   node                    Discover, enroll, inspect, drain, remove, or revoke nodes
   placement               Compute and explain capacity-aware service placement

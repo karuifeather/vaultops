@@ -3,15 +3,11 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"vaultops.local/foundation/internal/compose"
-	"vaultops.local/foundation/internal/deployment"
-	"vaultops.local/foundation/internal/observability"
+	"vaultops.local/foundation/internal/management"
 )
 
 var logsHelp = cmdHelp{
@@ -43,27 +39,15 @@ func runLogsWith(args []string, s streams, runner compose.Runner) int {
 	default:
 		return writeUsageError(s.err, "logs", "unsupported service name", logsHelp.usage)
 	}
-	if _, err := deployment.Read(*root); err != nil {
-		return write(s.err, fmt.Sprintf("logs unavailable: %s", err), 1)
-	}
-	composePath := filepath.Join(*root, compose.ComposeFile)
-	if info, err := os.Lstat(composePath); err != nil || !info.Mode().IsRegular() {
-		return write(s.err, "logs unavailable: Compose file missing or unsafe", 1)
-	}
-	cmdArgs := []string{"docker", "compose", "--project-directory", *root, "-f", composePath,
-		"logs", "--no-color", "--tail", fmt.Sprintf("%d", *tail)}
-	if *service != "all" {
-		cmdArgs = append(cmdArgs, *service)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := runner(ctx, cmdArgs...)
+	svc := management.NewService(*root, "", management.Deps{ComposeRun: runner})
+	lines, err := svc.ServiceLogs(ctx, *service, *tail)
 	if err != nil {
-		return write(s.err, fmt.Sprintf("logs failed: %s", observability.RedactSingleLine(err.Error())), 1)
+		return write(s.err, err.Error(), 1)
 	}
-	sanitized := strings.TrimRight(observability.RedactLines(string(out)), "\n")
-	if sanitized == "" {
+	if len(lines) == 0 {
 		return write(s.out, "No log lines returned.", 0)
 	}
-	return write(s.out, sanitized, 0)
+	return write(s.out, strings.Join(lines, "\n"), 0)
 }

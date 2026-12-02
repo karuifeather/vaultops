@@ -11,7 +11,7 @@ import (
 
 	"vaultops.local/foundation/internal/access"
 	"vaultops.local/foundation/internal/compose"
-	"vaultops.local/foundation/internal/deployment"
+	"vaultops.local/foundation/internal/management"
 	"vaultops.local/foundation/internal/networkpolicy"
 	"vaultops.local/foundation/internal/recovery"
 )
@@ -104,132 +104,69 @@ func runObservationStreams(args []string, s streams, diagnose bool, deps obsDeps
 			return code
 		}
 	}
-	record, err := deployment.Read(*root)
-	if err != nil {
-		return write(s.err, fmt.Sprintf("deployment state unavailable: %s", err), 1)
-	}
-	policy, err := networkpolicy.New(record.Policy)
-	if err != nil {
-		return write(s.err, fmt.Sprintf("deployment policy invalid: %s", err), 1)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	policyState := "verified"
-	if err := networkpolicy.Verify(ctx, policy, deployment.PolicyDir(*root), deps.nft); err != nil {
-		policyState = "unsafe or unknown"
-	}
-	hostname := enrollmentHostname(*root, record.Name)
-	observed, err := deps.observe(ctx, *root, record.Policy.LANAddress, hostname, deps.run)
+	svc := management.NewService(*root, "", management.Deps{
+		NFT:           deps.nft,
+		Observe:       deps.observe,
+		ComposeRun:    deps.run,
+		Remediate:     deps.remediate,
+		BackupObserve: deps.backup,
+		BackupDetail:  deps.backupDetail,
+	})
+	rep, err := svc.Status(ctx, diagnose)
 	if err != nil {
-		return write(s.err, fmt.Sprintf("service observation unavailable: %s; policy: %s", err, policyState), 1)
+		return write(s.err, err.Error(), 1)
 	}
-	detail, backupErr := observeBackupDetail(*root, deps)
-	backup := detail.SnapshotStatus
-	if backupErr != nil {
-		backup = "unknown"
-	}
-	remoteRec, remoteHealthy := observeRemoteState(ctx, *root, policy, observed, deps.nft)
-	dbEngine := record.DatabaseEngine
-	if dbEngine == "" {
-		dbEngine = "sqlite"
-	}
-	dbHealthy := dbEngine != "postgres" || running(observed.Services, compose.DBService)
-	backupOK := backupErr == nil && (backup == recovery.StatusVerifiedSnapshot || backup == recovery.StatusVerifiedLocalRemote)
-	restoreOK := detail.EndToEndRestore != "failed"
-	healthy := record.Phase == "applied" && policyState == "verified" && observed.Listener == "verified" &&
-		observed.HTTPS == "verified" && observed.DNS == "verified" && observed.Data == "present" &&
-		observed.CA == "present" && backupOK && restoreOK && dbHealthy && remoteHealthy &&
-		running(observed.Services, compose.VaultService) && running(observed.Services, compose.ProxyService)
-
 	if *jsonOut && !repair {
-		if code := writeStatusJSON(s.out, record, dbEngine, remoteRec, observed, policyState, detail, healthy); code != 0 {
+		if code := writeReportJSON(s.out, rep); code != 0 {
 			return code
 		}
-		if diagnose && !healthy {
+		if diagnose && !rep.Healthy {
 			return 1
 		}
 		return 0
 	}
-	if code := writeStatusText(s.out, record, dbEngine, remoteRec, observed, policyState, detail); code != 0 {
+	if code := writeReportText(s.out, rep); code != 0 {
 		return code
 	}
 	if repair {
-		return attemptRepair(ctx, *root, record, policyState, observed, deps, s)
+		msg, rerr := svc.Repair(ctx, "")
+		if rerr != nil {
+			if msg == "" {
+				return write(s.err, rerr.Error(), 1)
+			}
+			return write(s.out, msg, 1)
+		}
+		return write(s.out, msg, 1)
 	}
-	if diagnose && !healthy {
+	if diagnose && !rep.Healthy {
 		return 1
 	}
 	return 0
 }
 
-func observeRemoteState(ctx context.Context, root string, policy networkpolicy.Policy, observed compose.Observation, nft networkpolicy.Executor) (*access.Record, bool) {
-	if !policy.Spec.HasRemote {
-		return nil, true
-	}
-	rec, err := access.Read(root)
-	if err != nil {
-		def := access.DefaultRecord("", "")
-		def.State = access.StateDegraded
-		def.OriginFence = access.FenceUnknown
-		return &def, false
-	}
-	marker := "vaultops:" + policy.Spec.Name + ":remote:v1"
-	tSvc, hasTunnel := observed.Services[compose.TunnelService]
-	tunnelUp := hasTunnel && tSvc.State == "running"
-	originUp := running(observed.Services, compose.OriginService)
-	switch rec.State {
-	case access.StateEnabled:
-		fenceErr := networkpolicy.VerifyScopedTable(ctx, policy.RemoteTable, marker, 14, nft)
-		return &rec, fenceErr == nil && tunnelUp && originUp
-	case access.StateDisabled, access.StateLockdown:
-		fenceErr := networkpolicy.VerifyScopedTable(ctx, policy.RemoteTable, marker, 8, nft)
-		return &rec, fenceErr == nil && !tunnelUp && originUp
-	default:
-		return &rec, false
-	}
-}
-
-func observeBackupDetail(root string, deps obsDeps) (recovery.BackupStatusDetail, error) {
-	if deps.backupDetail != nil {
-		return deps.backupDetail(root)
-	}
-	status, err := deps.backup(root)
-	return recovery.BackupStatusDetail{SnapshotStatus: status, EndToEndRestore: "unverified"}, err
-}
-
-func writeStatusJSON(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState string, detail recovery.BackupStatusDetail, healthy bool) int {
-	report := statusReport{
-		Deployment: record.Name, Phase: record.Phase, DatabaseEngine: dbEngine, Healthy: healthy,
-		Services: observed.Services, Policy: policyState, Remote: remote,
-		LANListener: observed.Listener, HTTPS: observed.HTTPS, DNS: observed.DNS,
-		Storage: observed.Data, LocalCA: observed.CA, Backup: detail.SnapshotStatus,
-		EndToEndRestore: detail.EndToEndRestore, HardwareHA: "unsupported",
-	}
-	if detail.RestoreVerifiedAt != nil {
-		rpo, rto := detail.MeasuredRPOSeconds, detail.LastRestoreDurationMS
-		report.MeasuredRPO = &rpo
-		report.LastRestoreRTO = &rto
-	}
-	encoded, err := json.MarshalIndent(report, "", "  ")
+func writeReportJSON(out io.Writer, rep management.StatusReport) int {
+	encoded, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
 		return 1
 	}
 	return write(out, string(encoded), 0)
 }
 
-func writeStatusText(out io.Writer, record deployment.Record, dbEngine string, remote *access.Record, observed compose.Observation, policyState string, detail recovery.BackupStatusDetail) int {
-	if code := write(out, fmt.Sprintf("Deployment %s: %s (db: %s)", record.Name, record.Phase, dbEngine), 0); code != 0 {
+func writeReportText(out io.Writer, rep management.StatusReport) int {
+	if code := write(out, fmt.Sprintf("Deployment %s: %s (db: %s)", rep.Deployment, rep.Phase, rep.DatabaseEngine), 0); code != 0 {
 		return code
 	}
 	svcs := []string{compose.VaultService, compose.ProxyService}
-	if dbEngine == "postgres" {
+	if rep.DatabaseEngine == "postgres" {
 		svcs = append(svcs, compose.DBService)
 	}
-	if remote != nil {
+	if rep.Remote != nil {
 		svcs = append(svcs, compose.OriginService, compose.TunnelService)
 	}
 	for _, name := range svcs {
-		service, ok := observed.Services[name]
+		service, ok := rep.Services[name]
 		state := "missing"
 		if ok {
 			state = service.State
@@ -241,59 +178,15 @@ func writeStatusText(out io.Writer, record deployment.Record, dbEngine string, r
 			return code
 		}
 	}
-	if remote != nil {
+	if rep.Remote != nil {
 		if code := write(out, fmt.Sprintf("remote: %s (fence: %s, connector: %s, external: %s)",
-			remote.State, remote.OriginFence, remote.Connector, remote.ExternalCheck), 0); code != 0 {
+			rep.Remote.State, rep.Remote.OriginFence, rep.Remote.Connector, rep.Remote.ExternalCheck), 0); code != 0 {
 			return code
 		}
 	}
 	if code := write(out, fmt.Sprintf("policy: %s; LAN listener: %s; HTTPS: %s; DNS: %s; storage: %s; local CA: %s",
-		policyState, observed.Listener, observed.HTTPS, observed.DNS, observed.Data, observed.CA), 0); code != 0 {
+		rep.Policy, rep.LANListener, rep.HTTPS, rep.DNS, rep.Storage, rep.LocalCA), 0); code != 0 {
 		return code
 	}
-	return write(out, fmt.Sprintf("backup: %s; end-to-end restore: %s; hardware HA: unsupported", detail.SnapshotStatus, detail.EndToEndRestore), 0)
-}
-
-func attemptRepair(ctx context.Context, root string, record deployment.Record, policyState string, observed compose.Observation, deps obsDeps, s streams) int {
-	if policyState != "verified" || record.Phase != "applied" {
-		return write(s.err, "repair refused: policy or deployment is unverified", 1)
-	}
-	unlock, err := deployment.AcquireLock(root)
-	if err != nil {
-		return write(s.err, fmt.Sprintf("repair refused: %s", err), 1)
-	}
-	defer unlock()
-	candidates := []string{compose.VaultService, compose.ProxyService}
-	if policyHasRemote(record) {
-		candidates = append(candidates, compose.OriginService)
-	}
-	if record.DatabaseEngine == "postgres" {
-		candidates = append([]string{compose.DBService}, candidates...)
-	}
-	for _, name := range candidates {
-		service, ok := observed.Services[name]
-		if ok && (service.Health == "unhealthy" || service.State == "exited") {
-			if err := deps.remediate(ctx, root, name, deps.run); err != nil {
-				return write(s.err, fmt.Sprintf("repair failed: %s", err), 1)
-			}
-			return write(s.out, "repair attempted for "+name+"; run doctor again to verify", 1)
-		}
-	}
-	if observed.CA == "present" && observed.HTTPS == "failed" &&
-		running(observed.Services, compose.VaultService) && running(observed.Services, compose.ProxyService) {
-		if err := deps.remediate(ctx, root, compose.ProxyService, deps.run); err != nil {
-			return write(s.err, fmt.Sprintf("repair failed: %s", err), 1)
-		}
-		return write(s.out, "repair attempted for proxy; run doctor again to verify", 1)
-	}
-	return write(s.out, "repair skipped: no bounded service remedy is supported for these observations", 1)
-}
-
-func running(services map[string]compose.ServiceState, name string) bool {
-	service, ok := services[name]
-	return ok && service.State == "running" && service.Health != "unhealthy"
-}
-
-func policyHasRemote(record deployment.Record) bool {
-	return record.Policy.HasRemote
+	return write(out, fmt.Sprintf("backup: %s; end-to-end restore: %s; hardware HA: unsupported", rep.Backup, rep.EndToEndRestore), 0)
 }

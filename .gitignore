@@ -15,5 +15,9 @@ __pycache__/
 # Registry inspection output from the M0 verification procedure
 /vaultwarden-index.json
 
+# Dashboard build artifacts and node dependencies
+/dashboard/node_modules/
+/dashboard/dist/
+*.tsbuildinfo
 
 /docs/

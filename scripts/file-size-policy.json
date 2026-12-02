@@ -1,4 +1,11 @@
 {
   "exceptions": {},
-  "exclusions": {}
+  "exclusions": {
+    "dashboard/package-lock.json": {
+      "category": "generated",
+      "owner": "karuifeather",
+      "justification": "Machine-generated npm lockfile for reproducible optional dashboard builds.",
+      "review": "2027-06-01"
+    }
+  }
 }

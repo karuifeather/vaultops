@@ -124,3 +124,11 @@ jobs:
           grep -Eq '^Scanned vaultops stdlib v[0-9]' "$RUNNER_TEMP/foundation-binary-scan.log"
       - name: Run isolated target E2E suite
         run: VAULTOPS_BIN="$RUNNER_TEMP/e2e-build/vaultops" bash tests/e2e/run.sh
+      - name: Typecheck, lint, test, and build optional dashboard
+        run: |
+          npm ci --prefix dashboard --no-audit --no-fund
+          npm run --prefix dashboard typecheck
+          npm run --prefix dashboard lint
+          npm run --prefix dashboard format:check
+          npm run --prefix dashboard test
+          npm run --prefix dashboard build

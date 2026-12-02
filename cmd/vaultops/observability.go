@@ -13,6 +13,7 @@ import (
 	"vaultops.local/foundation/internal/compose"
 	"vaultops.local/foundation/internal/config"
 	"vaultops.local/foundation/internal/deployment"
+	"vaultops.local/foundation/internal/management"
 	"vaultops.local/foundation/internal/networkpolicy"
 	"vaultops.local/foundation/internal/observability"
 	"vaultops.local/foundation/internal/recovery"
@@ -169,13 +170,13 @@ func runHealthCheckWith(args []string, s streams, deps obsDeps, disp observabili
 		if observed.Listener != "verified" {
 			issues = append(issues, "LAN listener "+observed.Listener)
 		}
-		if !running(observed.Services, compose.VaultService) || !running(observed.Services, compose.ProxyService) {
+		if !management.ServiceRunning(observed.Services, compose.VaultService) || !management.ServiceRunning(observed.Services, compose.ProxyService) {
 			issues = append(issues, "core service not running healthy")
 		}
-		if cfg.DatabaseEngine() == "postgres" && !running(observed.Services, compose.DBService) {
+		if cfg.DatabaseEngine() == "postgres" && !management.ServiceRunning(observed.Services, compose.DBService) {
 			issues = append(issues, "postgres service not running healthy")
 		}
-		if _, remoteOK := observeRemoteState(ctx, *root, policy, observed, deps.nft); !remoteOK {
+		if _, remoteOK := management.ObserveRemoteState(ctx, *root, policy, observed, deps.nft); !remoteOK {
 			issues = append(issues, "remote fence or connector degraded")
 		}
 	}
